@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Geist, JetBrains_Mono, Plus_Jakarta_Sans, Space_Grotesk } from "next/font/google";
+import Script from "next/script";
 import { PwaRegistration } from "@/components/pwa-registration";
+import { ThemeProvider } from "@/components/theme-provider";
 import { WalletProvider } from "@/components/wallet-provider";
 import { getSafeSiteUrl } from "@/lib/site-url";
 import "@solana/wallet-adapter-react-ui/styles.css";
@@ -47,12 +49,17 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <Script id="theme-init" strategy="beforeInteractive">
+        {`try { const theme = localStorage.getItem("solgain:theme") === "light" ? "light" : "dark"; document.documentElement.dataset.theme = theme; document.documentElement.style.colorScheme = theme; } catch { document.documentElement.dataset.theme = "dark"; document.documentElement.style.colorScheme = "dark"; }`}
+      </Script>
       <body
         className={`${spaceGrotesk.variable} ${plusJakartaSans.variable} ${geist.variable} ${jetBrainsMono.variable} font-sans antialiased`}
       >
-        <PwaRegistration />
-        <WalletProvider>{children}</WalletProvider>
+        <ThemeProvider>
+          <PwaRegistration />
+          <WalletProvider>{children}</WalletProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

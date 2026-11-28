@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowDownLeft, ArrowLeft, ArrowUpRight, History as HistoryIcon, RefreshCw, Wallet } from "lucide-react";
 import { MobileDock } from "@/components/mobile-dock";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { useSolanaWallet } from "@/components/wallet-provider";
 import { getWalletHistory, type WalletTransaction } from "@/lib/helius";
 
@@ -67,6 +68,7 @@ export default function HistoryPage() {
     <main className="history-page">
       <header className="portfolio-topbar history-topbar">
         <Link href="/" className="brand"><span className="brand-mark"><i /></span><span>SOL<span>GAIN</span></span></Link>
+        <ThemeToggle />
         <Link href="/" className="back-markets"><ArrowLeft size={14} /> Markets</Link>
       </header>
       <section className="history-main">

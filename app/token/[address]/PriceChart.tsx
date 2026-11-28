@@ -4,6 +4,7 @@ import { AreaSeries, BaselineSeries, CandlestickSeries, ColorType, createChart, 
 import { Expand, LineChart, Settings2 } from "lucide-react";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { MarketToken } from "@/lib/market";
+import { useTheme } from "@/components/theme-provider";
 import { TokenCommunityNews } from "./TokenCommunityNews";
 
 const ranges = ["1h", "24h", "7d", "30d", "90d", "1y", "All"] as const;
@@ -23,6 +24,7 @@ function compact(value?: number) {
 }
 
 export default function PriceChart({ address, token, expandActivity = false }: { address: string; token: MarketToken; expandActivity?: boolean }) {
+  const { theme } = useTheme();
   const host = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState<Range>("24h");
   const [chartType, setChartType] = useState<ChartType>("area");
@@ -90,7 +92,7 @@ export default function PriceChart({ address, token, expandActivity = false }: {
     void load();
     const observer = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width; const height = entries[0]?.contentRect.height; if (width && height) chart.applyOptions({ width, height }); }); observer.observe(element);
     return () => { active = false; abort?.abort(); if (retryTimer) window.clearTimeout(retryTimer); observer.disconnect(); chart.remove(); };
-  }, [address, chartType, range, showBaseline, showGrid, logScale, token.change, token.price, period]);
+  }, [address, chartType, range, showBaseline, showGrid, logScale, theme, token.change, token.price, period]);
 
   const up = token.change >= 0;
   const label = state === "live" ? `Live market refresh · ${updatedAt?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) ?? "syncing"}` : state === "unavailable" ? "Historical data is unavailable for this timeframe" : "Reconnecting to live chart data";

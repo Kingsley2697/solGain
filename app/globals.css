@@ -1911,7 +1911,7 @@ body { background: var(--background); }
   background: rgba(19, 23, 34, .78);
 }
 
-button:not(.sell):not(.danger):not(:disabled):not(.token-subnav button):not(.token-utilities button):not(.hero-address button):not(.chart-controls button) {
+button:not(.sell):not(.danger):not(.theme-toggle):not(:disabled):not(.token-subnav button):not(.token-utilities button):not(.hero-address button):not(.chart-controls button) {
   border-color: transparent;
   color: #06120F;
   background: var(--button-gradient);
@@ -1921,12 +1921,45 @@ button > * {
   color: inherit !important;
 }
 
-button:not(.sell):not(.danger):hover:not(:disabled):not(.token-subnav button):not(.token-utilities button):not(.hero-address button):not(.chart-controls button) {
+button:not(.sell):not(.danger):not(.theme-toggle):hover:not(:disabled):not(.token-subnav button):not(.token-utilities button):not(.hero-address button):not(.chart-controls button) {
   filter: brightness(1.08);
 }
 
 button:disabled {
   filter: saturate(.65);
+}
+
+.theme-toggle {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--muted-strong);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.token-loading > .theme-toggle,
+.offline-page > .theme-toggle {
+  position: fixed;
+  z-index: 20;
+  top: 16px;
+  right: 16px;
+}
+
+.topbar-actions > .theme-toggle {
+  margin: 0 2px;
+}
+
+.theme-toggle:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--surface-hover);
+  filter: none;
 }
 
 .swap-button.sell,
@@ -1948,4 +1981,403 @@ button:disabled {
 .chart-types button.selected {
   color: var(--foreground);
   background: var(--surface-hover);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --background: #F4F6F8;
+  --foreground: #17212B;
+  --surface: #FFFFFF;
+  --surface-raised: #F8FAFC;
+  --surface-hover: #E9EEF2;
+  --border: #D8E0E7;
+  --muted: #647180;
+  --muted-strong: #485665;
+  --accent: #087F70;
+  --accent-hover: #066B5F;
+  --accent-subtle: rgba(8, 127, 112, .14);
+  --green: #07864D;
+  --red: #D92D45;
+  --positive-subtle: rgba(8, 134, 77, .1);
+  --negative-subtle: rgba(217, 45, 69, .1);
+  --heading: #17212B;
+  --chart-grid: rgba(23, 33, 43, .08);
+}
+
+:root[data-theme="light"] body,
+:root[data-theme="light"] .terminal-shell,
+:root[data-theme="light"] .token-page,
+:root[data-theme="light"] .portfolio-page,
+:root[data-theme="light"] .watchlist-page,
+:root[data-theme="light"] .history-page {
+  color: var(--foreground);
+  background: var(--background);
+}
+
+:root[data-theme="light"] .topbar,
+:root[data-theme="light"] .token-topbar,
+:root[data-theme="light"] .portfolio-topbar,
+:root[data-theme="light"] .watchlist-topbar,
+:root[data-theme="light"] .history-topbar,
+:root[data-theme="light"] .mobile-dock {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+:root[data-theme="light"] .token-table,
+:root[data-theme="light"] .tokens-section,
+:root[data-theme="light"] .market-strip,
+:root[data-theme="light"] .portfolio-stats,
+:root[data-theme="light"] .search-box,
+:root[data-theme="light"] .filter-button,
+:root[data-theme="light"] .token-hero,
+:root[data-theme="light"] .chart-panel,
+:root[data-theme="light"] .holders-panel,
+:root[data-theme="light"] .trade-panel,
+:root[data-theme="light"] .safety-panel,
+:root[data-theme="light"] .ai-panel,
+:root[data-theme="light"] .portfolio-assets,
+:root[data-theme="light"] .watchlist-panel,
+:root[data-theme="light"] .history-panel,
+:root[data-theme="light"] .history-empty,
+:root[data-theme="light"] .trade-mode-picker,
+:root[data-theme="light"] .strategy-panel,
+:root[data-theme="light"] .alerts-panel,
+:root[data-theme="light"] .token-modal,
+:root[data-theme="light"] .offline-card,
+:root[data-theme="light"] .wallet-picker {
+  border-color: var(--border);
+  background-color: var(--surface);
+  box-shadow: none;
+}
+
+:root[data-theme="light"] .terminal-chart-panel .chart-wrap,
+:root[data-theme="light"] .chart-wrap,
+:root[data-theme="light"] .chart-canvas,
+:root[data-theme="light"] .trade-tabs,
+:root[data-theme="light"] .strategy-tabs,
+:root[data-theme="light"] .amount-input,
+:root[data-theme="light"] .output-box,
+:root[data-theme="light"] .quick-amounts button,
+:root[data-theme="light"] .slippage-row button,
+:root[data-theme="light"] .alert-form select,
+:root[data-theme="light"] .alert-form input,
+:root[data-theme="light"] .alert-destination input,
+:root[data-theme="light"] .strategy-field input,
+:root[data-theme="light"] .terminal-search,
+:root[data-theme="light"] .chart-settings-menu,
+:root[data-theme="light"] .full-token-metrics span,
+:root[data-theme="light"] .token-search-results,
+:root[data-theme="light"] .wallet-adapter-modal-wrapper {
+  border-color: var(--border);
+  color: var(--foreground);
+  background-color: var(--surface-raised);
+}
+
+:root[data-theme="light"] .table-header,
+:root[data-theme="light"] .holder-header,
+:root[data-theme="light"] .asset-header,
+:root[data-theme="light"] .section-topline,
+:root[data-theme="light"] .output-box,
+:root[data-theme="light"] .full-token-metrics {
+  color: var(--muted-strong);
+  background-color: var(--surface-raised);
+}
+
+:root[data-theme="light"] .token-row,
+:root[data-theme="light"] .mobile-token-row,
+:root[data-theme="light"] .holder-row,
+:root[data-theme="light"] .asset-row,
+:root[data-theme="light"] .watchlist-row,
+:root[data-theme="light"] .history-row,
+:root[data-theme="light"] .market-stat,
+:root[data-theme="light"] .panel-title,
+:root[data-theme="light"] .chart-heading,
+:root[data-theme="light"] .statistics-strip,
+:root[data-theme="light"] .statistics-grid,
+:root[data-theme="light"] .statistics-grid article,
+:root[data-theme="light"] .community-news-panel,
+:root[data-theme="light"] .community-grid article,
+:root[data-theme="light"] .community-heading,
+:root[data-theme="light"] .community-news-foot,
+:root[data-theme="light"] .token-modal > header,
+:root[data-theme="light"] .token-search-results a,
+:root[data-theme="light"] .trade-tabs,
+:root[data-theme="light"] .strategy-tabs,
+:root[data-theme="light"] .full-token-metrics {
+  border-color: var(--border);
+}
+
+:root[data-theme="light"] .token-name strong,
+:root[data-theme="light"] .metric strong,
+:root[data-theme="light"] .hero-name h1,
+:root[data-theme="light"] .hero-price > strong,
+:root[data-theme="light"] .hero-metrics strong,
+:root[data-theme="light"] .statistics-heading strong,
+:root[data-theme="light"] .statistics-grid strong,
+:root[data-theme="light"] .full-token-metrics b,
+:root[data-theme="light"] .portfolio-stats section > strong,
+:root[data-theme="light"] .asset-row > strong,
+:root[data-theme="light"] .asset-name strong,
+:root[data-theme="light"] .watchlist-metric strong,
+:root[data-theme="light"] .history-copy strong,
+:root[data-theme="light"] .history-empty strong,
+:root[data-theme="light"] .trade-review strong,
+:root[data-theme="light"] .trade-review b,
+:root[data-theme="light"] .trade-warnings strong,
+:root[data-theme="light"] .community-heading strong,
+:root[data-theme="light"] .community-empty strong,
+:root[data-theme="light"] .token-modal header strong,
+:root[data-theme="light"] .token-search-results strong,
+:root[data-theme="light"] .chart-unavailable strong,
+:root[data-theme="light"] .empty-state strong,
+:root[data-theme="light"] .portfolio-empty > strong,
+:root[data-theme="light"] .watchlist-empty > strong {
+  color: var(--foreground);
+}
+
+:root[data-theme="light"] .market-heading p,
+:root[data-theme="light"] .table-header,
+:root[data-theme="light"] .table-status,
+:root[data-theme="light"] .market-stat small,
+:root[data-theme="light"] .market-stat em,
+:root[data-theme="light"] .market-signal small,
+:root[data-theme="light"] .token-name small,
+:root[data-theme="light"] .metric small,
+:root[data-theme="light"] .rank,
+:root[data-theme="light"] .empty-state,
+:root[data-theme="light"] .page-footer,
+:root[data-theme="light"] .chart-heading > div:first-child span,
+:root[data-theme="light"] .chart-foot,
+:root[data-theme="light"] .panel-title > span,
+:root[data-theme="light"] .hero-address,
+:root[data-theme="light"] .hero-price small,
+:root[data-theme="light"] .hero-metrics span,
+:root[data-theme="light"] .token-crumb,
+:root[data-theme="light"] .holder-header,
+:root[data-theme="light"] .holder-row,
+:root[data-theme="light"] .statistics-grid span,
+:root[data-theme="light"] .statistics-grid small,
+:root[data-theme="light"] .full-token-metrics span,
+:root[data-theme="light"] .portfolio-stats section > span,
+:root[data-theme="light"] .portfolio-stats section > small,
+:root[data-theme="light"] .asset-header,
+:root[data-theme="light"] .asset-row,
+:root[data-theme="light"] .asset-name small,
+:root[data-theme="light"] .watchlist-metric small,
+:root[data-theme="light"] .portfolio-disclaimer,
+:root[data-theme="light"] .watchlist-heading > div > p:last-child,
+:root[data-theme="light"] .history-copy > span,
+:root[data-theme="light"] .history-status a,
+:root[data-theme="light"] .history-loading,
+:root[data-theme="light"] .history-empty p,
+:root[data-theme="light"] .trade-mode-picker button small,
+:root[data-theme="light"] .strategy-field,
+:root[data-theme="light"] .alert-form label,
+:root[data-theme="light"] .amount-label,
+:root[data-theme="light"] .slippage-row,
+:root[data-theme="light"] .quote-details span,
+:root[data-theme="light"] .trade-review,
+:root[data-theme="light"] .trade-review b,
+:root[data-theme="light"] .trade-acknowledgement,
+:root[data-theme="light"] .safety-list > div,
+:root[data-theme="light"] .risk-note,
+:root[data-theme="light"] .ai-panel li,
+:root[data-theme="light"] .ai-panel li b,
+:root[data-theme="light"] .community-news-foot,
+:root[data-theme="light"] .community-links p,
+:root[data-theme="light"] .community-link-list > span,
+:root[data-theme="light"] .trend-reason li,
+:root[data-theme="light"] .trend-reason small,
+:root[data-theme="light"] .community-empty,
+:root[data-theme="light"] .token-search-results small,
+:root[data-theme="light"] .token-search-results > p,
+:root[data-theme="light"] .chart-unavailable span,
+:root[data-theme="light"] .token-loading,
+:root[data-theme="light"] .back-markets,
+:root[data-theme="light"] .token-topbar nav a,
+:root[data-theme="light"] .watchlist-topbar nav a,
+:root[data-theme="light"] .token-subnav button,
+:root[data-theme="light"] .chart-ranges button,
+:root[data-theme="light"] .chart-types button,
+:root[data-theme="light"] .mobile-dock a,
+:root[data-theme="light"] .wallet-adapter-modal-title,
+:root[data-theme="light"] .wallet-adapter-modal-middle,
+:root[data-theme="light"] .wallet-adapter-modal-list-more {
+  color: var(--muted);
+}
+
+:root[data-theme="light"] .token-row,
+:root[data-theme="light"] .holder-row,
+:root[data-theme="light"] .asset-row,
+:root[data-theme="light"] .watchlist-row,
+:root[data-theme="light"] .history-row,
+:root[data-theme="light"] .search-result,
+:root[data-theme="light"] .token-search-results a,
+:root[data-theme="light"] .token-search-results a:hover,
+:root[data-theme="light"] .wallet-picker button,
+:root[data-theme="light"] .wallet-picker button:hover,
+:root[data-theme="light"] .wallet-picker button.selected,
+:root[data-theme="light"] .trade-mode-picker button,
+:root[data-theme="light"] .quick-amounts button,
+:root[data-theme="light"] .slippage-row button,
+:root[data-theme="light"] .refresh-button,
+:root[data-theme="light"] .chart-settings > button,
+:root[data-theme="light"] .chart-expand,
+:root[data-theme="light"] .chart-unavailable button,
+:root[data-theme="light"] .hero-address button,
+:root[data-theme="light"] .hero-address a,
+:root[data-theme="light"] .token-utilities > button:not(.theme-toggle),
+:root[data-theme="light"] .theme-toggle,
+:root[data-theme="light"] .history-error button,
+:root[data-theme="light"] .history-more,
+:root[data-theme="light"] .community-heading button,
+:root[data-theme="light"] .community-empty button,
+:root[data-theme="light"] .token-news-search,
+:root[data-theme="light"] .community-link-list a,
+:root[data-theme="light"] .sell-link {
+  border-color: var(--border);
+  color: var(--foreground);
+  background-color: var(--surface-raised);
+}
+
+:root[data-theme="light"] .mobile-token-row:hover,
+:root[data-theme="light"] .token-row:hover,
+:root[data-theme="light"] .watchlist-row:hover,
+:root[data-theme="light"] .search-result:hover,
+:root[data-theme="light"] .token-search-results a:hover,
+:root[data-theme="light"] .wallet-picker button:hover,
+:root[data-theme="light"] .wallet-picker button.selected,
+:root[data-theme="light"] .quick-amounts button:hover,
+:root[data-theme="light"] .slippage-row button:hover,
+:root[data-theme="light"] .refresh-button:hover,
+:root[data-theme="light"] .chart-settings > button:hover,
+:root[data-theme="light"] .chart-expand:hover,
+:root[data-theme="light"] .hero-address button:hover,
+:root[data-theme="light"] .hero-address a:hover,
+:root[data-theme="light"] .history-error button:hover,
+:root[data-theme="light"] .history-more:hover,
+:root[data-theme="light"] .community-heading button:hover,
+:root[data-theme="light"] .community-empty button:hover,
+:root[data-theme="light"] .token-news-search:hover,
+:root[data-theme="light"] .community-link-list a:hover,
+:root[data-theme="light"] .chart-ranges button:hover,
+:root[data-theme="light"] .chart-types button:hover,
+:root[data-theme="light"] .chart-ranges button.selected,
+:root[data-theme="light"] .chart-types button.selected,
+:root[data-theme="light"] .tab-list button.selected,
+:root[data-theme="light"] .token-subnav button.active {
+  color: var(--foreground);
+  background-color: var(--surface-hover);
+}
+
+:root[data-theme="light"] .token-subnav button.active::after,
+:root[data-theme="light"] .primary-nav a.active::after {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+:root[data-theme="light"] .search-box input,
+:root[data-theme="light"] .terminal-search input,
+:root[data-theme="light"] .amount-input input,
+:root[data-theme="light"] .alert-form select,
+:root[data-theme="light"] .alert-form input,
+:root[data-theme="light"] .alert-destination input,
+:root[data-theme="light"] .strategy-field input,
+:root[data-theme="light"] .performance-card select {
+  color: var(--foreground);
+}
+
+:root[data-theme="light"] .trade-review,
+:root[data-theme="light"] .trade-warnings,
+:root[data-theme="light"] .trade-review-live,
+:root[data-theme="light"] .portfolio-banner,
+:root[data-theme="light"] .strategy-custody,
+:root[data-theme="light"] .insight-detail,
+:root[data-theme="light"] .community-heading,
+:root[data-theme="light"] .community-grid article,
+:root[data-theme="light"] .community-news-foot {
+  background-color: var(--surface);
+}
+
+:root[data-theme="light"] .chart-loader,
+:root[data-theme="light"] .chart-unavailable {
+  background: rgba(244, 246, 248, .9);
+}
+
+:root[data-theme="light"] .token-modal-backdrop {
+  background: rgba(23, 33, 43, .32);
+}
+
+:root[data-theme="light"] .token-modal header button:hover,
+:root[data-theme="light"] .modal-close:hover {
+  color: var(--foreground);
+  background: var(--surface-hover);
+}
+
+:root[data-theme="light"] .trade-tabs button.active.buy,
+:root[data-theme="light"] .strategy-tabs button.selected:not(.sell),
+:root[data-theme="light"] .trade-mode-picker button.selected {
+  border-color: var(--accent);
+  color: var(--foreground);
+  background: var(--accent-subtle);
+}
+
+:root[data-theme="light"] .trade-tabs button.active.sell,
+:root[data-theme="light"] .swap-button.sell,
+:root[data-theme="light"] .strategy-tabs button.sell.selected,
+:root[data-theme="light"] .sell-link:hover {
+  border-color: var(--negative);
+  color: #FFFFFF;
+  background: var(--negative);
+}
+
+:root[data-theme="light"] .theme-toggle {
+  color: var(--accent);
+}
+
+:root[data-theme="light"] .hero-alert-button {
+  border-color: var(--border);
+  color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+:root[data-theme="light"] .insight-strip {
+  border-color: var(--border);
+  color: var(--foreground);
+  background: linear-gradient(90deg, rgba(8, 127, 112, .08), rgba(153, 69, 255, .05));
+}
+
+:root[data-theme="light"] .insight-strip b,
+:root[data-theme="light"] .insight-strip i,
+:root[data-theme="light"] .market-detail,
+:root[data-theme="light"] .trade-success,
+:root[data-theme="light"] .community-news-foot i,
+:root[data-theme="light"] .safety-list .safe,
+:root[data-theme="light"] .statistics-grid .positive {
+  color: var(--positive);
+}
+
+:root[data-theme="light"] .statistics-grid .negative,
+:root[data-theme="light"] .safety-list .bad,
+:root[data-theme="light"] .metric.change.negative strong,
+:root[data-theme="light"] .watchlist-change.negative {
+  color: var(--negative);
+}
+
+:root[data-theme="light"] .portfolio-banner,
+:root[data-theme="light"] .strategy-custody {
+  border-color: #E8D8AB;
+  color: #765200;
+  background-color: #FFF9E8;
+}
+
+:root[data-theme="light"] .trade-review-live > strong,
+:root[data-theme="light"] .trade-warnings strong {
+  color: var(--foreground);
+}
+
+:root[data-theme="light"] .offline-page {
+  color: var(--foreground);
+  background: var(--background);
 }

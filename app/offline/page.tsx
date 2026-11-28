@@ -1,8 +1,10 @@
 import Link from "next/link";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export default function OfflinePage() {
   return (
     <main className="offline-page">
+      <ThemeToggle />
       <div className="offline-card">
         <span className="offline-mark" aria-hidden="true">S</span>
         <p>solGain is offline</p>

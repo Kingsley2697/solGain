@@ -12,6 +12,7 @@ import { TriggerStrategy } from "@/components/trigger-strategy";
 import { TokenAlerts } from "@/components/token-alerts";
 import { WatchlistButton } from "@/components/watchlist-button";
 import { MobileDock } from "@/components/mobile-dock";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { setActiveToken } from "@/lib/active-token";
 import PriceChart from "./PriceChart";
 import { TokenSearchModal } from "./TokenSearchModal";
@@ -198,8 +199,8 @@ export default function TokenPage() {
     const refresh = window.setInterval(() => void load(), 60_000);
     return () => { active = false; window.clearInterval(refresh); };
   }, [address]);
-  if (!token && loading) return <main className="token-loading"><div className="loading-mark" /><strong>Loading token market</strong><span>Checking live market data</span><Link href="/">Back to markets</Link></main>;
-  if (!token) return <main className="token-loading"><ShieldAlert size={26} /><strong>Token market unavailable</strong><span>This address could not be resolved to a tradeable Solana token.</span><Link href="/">Back to markets</Link></main>;
+  if (!token && loading) return <main className="token-loading"><ThemeToggle /><div className="loading-mark" /><strong>Loading token market</strong><span>Checking live market data</span><Link href="/">Back to markets</Link></main>;
+  if (!token) return <main className="token-loading"><ThemeToggle /><ShieldAlert size={26} /><strong>Token market unavailable</strong><span>This address could not be resolved to a tradeable Solana token.</span><Link href="/">Back to markets</Link></main>;
   const up = token.change >= 0;
   const displayPrice = quoteCurrency === "SOL" && solUsd ? token.price / solUsd : token.price;
   const formattedPrice = displayPrice < .01 ? displayPrice.toPrecision(4) : displayPrice.toLocaleString("en-US", { maximumFractionDigits: 6 });
@@ -218,6 +219,7 @@ export default function TokenPage() {
           <button onClick={() => setSearchOpen(true)}><Search size={14} /> Search</button>
           <WatchlistButton address={token.address} />
           <button onClick={() => void share()} title={shareLabel}><Share2 size={14} /><span>{shareLabel}</span></button>
+          <ThemeToggle />
           <button className="currency-toggle" onClick={() => setQuoteCurrency(value => value === "USD" ? "SOL" : "USD")}>{quoteCurrency}</button>
         </div>
         <Link className="back-markets" href="/"><ArrowLeft size={14} /> Markets</Link>
