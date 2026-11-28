@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { Bookmark, ChartNoAxesCombined, LayoutGrid, Wallet } from "lucide-react";
+import { Bookmark, ChartNoAxesCombined, History, LayoutGrid, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 import { activeTokenChanged, getActiveToken } from "@/lib/active-token";
 import { SOL_MINT } from "@/lib/jupiter";
 
-type MobileSection = "markets" | "chart" | "portfolio" | "watchlist";
+type MobileSection = "markets" | "chart" | "portfolio" | "watchlist" | "history";
 
 export function MobileDock({ active, activeToken }: { active: MobileSection; activeToken?: string }) {
   const [chartToken, setChartToken] = useState(activeToken ?? SOL_MINT);
@@ -22,6 +22,7 @@ export function MobileDock({ active, activeToken }: { active: MobileSection; act
     <Link href="/" className={active === "markets" ? "dock-active" : ""}><LayoutGrid size={17} /><span>Markets</span></Link>
     <Link href={`/token/${chartToken}`} className={active === "chart" ? "dock-active" : ""}><ChartNoAxesCombined size={17} /><span>Chart</span></Link>
     <Link href="/portfolio" className={active === "portfolio" ? "dock-active" : ""}><Wallet size={17} /><span>Portfolio</span></Link>
+    <Link href="/history" className={active === "history" ? "dock-active" : ""}><History size={17} /><span>History</span></Link>
     <Link href="/watchlist" className={active === "watchlist" ? "dock-active" : ""}><Bookmark size={17} /><span>Watchlist</span></Link>
   </nav>;
 }
