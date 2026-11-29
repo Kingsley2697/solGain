@@ -7,8 +7,8 @@ export type JupiterQuote = {
   outputMint: string;
   inAmount: string;
   outAmount: string;
-  requestId: string;
-  transaction: string;
+  requestId?: string;
+  transaction?: string;
   priceImpactPct?: string;
   router?: string;
   mode?: string;
@@ -28,7 +28,14 @@ async function requestJson(url: string, options?: RequestInit) {
   return payload;
 }
 
-export async function getJupiterQuote(inputMint: string, outputMint: string, amount: string, slippageBps: number, taker: string) {
+export async function getJupiterQuote(inputMint: string, outputMint: string, amount: string, slippageBps: number) {
+  const params = new URLSearchParams({ inputMint, outputMint, amount, slippageBps: String(slippageBps) });
+  const payload = await requestJson(`/api/jupiter/quote?${params}`);
+  if (typeof payload.outAmount !== "string") throw new Error(typeof payload.errorMessage === "string" ? payload.errorMessage : "Jupiter could not price this swap.");
+  return payload as unknown as JupiterQuote;
+}
+
+export async function getJupiterSwapOrder(inputMint: string, outputMint: string, amount: string, slippageBps: number, taker: string) {
   const params = new URLSearchParams({ inputMint, outputMint, amount, slippageBps: String(slippageBps), taker });
   const payload = await requestJson(`/api/jupiter/order?${params}`);
   if (!payload.transaction || !payload.requestId) throw new Error(typeof payload.errorMessage === "string" ? payload.errorMessage : "Jupiter could not build this swap.");
@@ -36,6 +43,7 @@ export async function getJupiterQuote(inputMint: string, outputMint: string, amo
 }
 
 export async function simulateJupiterSwap(quote: JupiterQuote): Promise<SwapSimulation> {
+  if (!quote.transaction) throw new Error("An executable Jupiter order is required to simulate a swap.");
   return requestJson("/api/jupiter/simulate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transaction: quote.transaction }) }) as Promise<SwapSimulation>;
 }
 
@@ -46,6 +54,7 @@ function bytesToBase64(bytes: Uint8Array) {
 }
 
 export async function executeJupiterSwap(quote: JupiterQuote, signTransaction: (transaction: VersionedTransaction) => Promise<VersionedTransaction>) {
+  if (!quote.transaction || !quote.requestId) throw new Error("The Jupiter order expired. Request a new quote before signing.");
   const bytes = Uint8Array.from(atob(quote.transaction), character => character.charCodeAt(0));
   const transaction = VersionedTransaction.deserialize(bytes);
   const signed = await signTransaction(transaction);

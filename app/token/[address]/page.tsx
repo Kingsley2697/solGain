@@ -7,7 +7,7 @@ import { ArrowLeft, Bell, Check, Copy, ExternalLink, Search, Share2, ShieldAlert
 import { useSolanaWallet } from "@/components/wallet-provider";
 import type { MarketToken } from "@/lib/market";
 import { fetchBirdeyeToken, readCachedBirdeyeToken } from "@/lib/birdeye";
-import { executeJupiterSwap, getJupiterQuote, simulateJupiterSwap, SOL_MINT, type JupiterQuote, type SwapSimulation } from "@/lib/jupiter";
+import { executeJupiterSwap, getJupiterQuote, getJupiterSwapOrder, simulateJupiterSwap, SOL_MINT, type JupiterQuote, type SwapSimulation } from "@/lib/jupiter";
 import { TriggerStrategy } from "@/components/trigger-strategy";
 import { TokenAlerts } from "@/components/token-alerts";
 import { WatchlistButton } from "@/components/watchlist-button";
@@ -50,9 +50,11 @@ function TradePanel({ token, risk, riskUnavailable }: { token: MarketToken; risk
   const [amount, setAmount] = useState("0.5");
   const [slippage, setSlippage] = useState(100);
   const [quote, setQuote] = useState<JupiterQuote | null>(null);
+  const [swapOrder, setSwapOrder] = useState<JupiterQuote | null>(null);
   const [simulation, setSimulation] = useState<SwapSimulation | null>(null);
   const [acknowledged, setAcknowledledged] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [quoting, setQuoting] = useState(false);
   const [message, setMessage] = useState("");
   const [signature, setSignature] = useState("");
   const [quotedAt, setQuotedAt] = useState<number | null>(null);
@@ -60,7 +62,7 @@ function TradePanel({ token, risk, riskUnavailable }: { token: MarketToken; risk
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("side") === "sell") setSide("Sell");
   }, []);
-  const clear = () => { setQuote(null); setSimulation(null); setAcknowledledged(false); setSignature(""); setQuotedAt(null); };
+  const clear = () => { setQuote(null); setSwapOrder(null); setSimulation(null); setAcknowledledged(false); setSignature(""); setQuotedAt(null); };
   const inputDecimals = side === "Buy" ? 9 : risk?.decimals ?? 6;
   const outputDecimals = side === "Buy" ? risk?.decimals ?? 6 : 9;
   const outputAmount = quote ? Number(quote.outAmount) / 10 ** outputDecimals : null;
@@ -83,24 +85,26 @@ function TradePanel({ token, risk, riskUnavailable }: { token: MarketToken; risk
     ...(token.liquidity !== undefined && token.liquidity < 100_000 ? ["Liquidity is below $100k; price movement can be sharp."] : []),
     ...(quote && priceImpactPercent >= 1 ? [`Route price impact is ${priceImpactPercent.toFixed(2)}%.`] : []),
   ];
-  const requestQuote = useCallback(async (refresh: boolean | unknown = false) => {
+  const requestQuote = useCallback(async () => {
     setMessage("");
-    if (refresh !== true) clear();
     const value = Number(amount);
     if (!Number.isFinite(value) || value <= 0) return setMessage("Enter an amount greater than zero.");
-    if (!publicKey) { try { await connect(); } catch (error) { setMessage(error instanceof Error ? error.message : "Connect a wallet to trade."); } return; }
     if (side === "Sell" && risk?.decimals === undefined) return setMessage("Token metadata is still loading.");
-    setBusy(true);
+    setSwapOrder(null); setSimulation(null); setAcknowledledged(false);
+    setQuoting(true);
     try {
-      const fresh = await getJupiterQuote(side === "Buy" ? SOL_MINT : token.address, side === "Buy" ? token.address : SOL_MINT, String(Math.round(value * 10 ** inputDecimals)), slippage, publicKey);
-      const nextSimulation = await simulateJupiterSwap(fresh);
+      const fresh = await getJupiterQuote(side === "Buy" ? SOL_MINT : token.address, side === "Buy" ? token.address : SOL_MINT, String(Math.round(value * 10 ** inputDecimals)), slippage);
       setQuote(fresh);
-      setSimulation(nextSimulation);
       setQuotedAt(Date.now());
-      setAcknowledledged(false);
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not fetch and simulate the quote."); }
-    finally { setBusy(false); }
-  }, [amount, connect, inputDecimals, publicKey, risk?.decimals, side, slippage, token.address]);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not fetch the live Jupiter quote."); }
+    finally { setQuoting(false); }
+  }, [amount, inputDecimals, risk?.decimals, side, slippage, token.address]);
+
+  useEffect(() => {
+    if (!amount || Number(amount) <= 0 || (side === "Sell" && risk?.decimals === undefined)) return;
+    const timer = window.setTimeout(() => void requestQuote(), 450);
+    return () => window.clearTimeout(timer);
+  }, [amount, requestQuote, risk?.decimals, side, slippage]);
 
   useEffect(() => {
     if (!quotedAt) return;
@@ -111,32 +115,45 @@ function TradePanel({ token, risk, riskUnavailable }: { token: MarketToken; risk
   }, [quotedAt]);
 
   useEffect(() => {
-    if (!quote || !publicKey) return;
-    const timer = window.setTimeout(() => void requestQuote(true), 12_000);
+    if (!quote) return;
+    const timer = window.setTimeout(() => void requestQuote(), 12_000);
     return () => window.clearTimeout(timer);
   }, [publicKey, quote, requestQuote]);
 
+  const prepareSwap = async () => {
+    if (!publicKey) { try { await connect(); } catch (error) { setMessage(error instanceof Error ? error.message : "Connect a wallet to trade."); } return; }
+    const value = Number(amount);
+    if (!Number.isFinite(value) || value <= 0) return setMessage("Enter an amount greater than zero.");
+    setBusy(true); setMessage("");
+    try {
+      const fresh = await getJupiterSwapOrder(side === "Buy" ? SOL_MINT : token.address, side === "Buy" ? token.address : SOL_MINT, String(Math.round(value * 10 ** inputDecimals)), slippage, publicKey);
+      const nextSimulation = await simulateJupiterSwap(fresh);
+      setQuote(fresh); setSwapOrder(fresh); setSimulation(nextSimulation); setQuotedAt(Date.now()); setAcknowledledged(false);
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not prepare the Jupiter swap."); }
+    finally { setBusy(false); }
+  };
   const confirm = async () => {
     if (!quoteFresh) return setMessage("The live quote expired. Wait for the refreshed quote and simulation before signing.");
-    if (!quote || !simulation?.ok || !acknowledged || !signTransaction) return setMessage("Review the successful simulation and acknowledge the trade risk before signing.");
+    if (!swapOrder || !simulation?.ok || !acknowledged || !signTransaction) return setMessage("Review the successful simulation and acknowledge the trade risk before signing.");
     setBusy(true); setMessage(""); setSignature("");
-    try { setSignature(await executeJupiterSwap(quote, signTransaction)); }
+    try { setSignature(await executeJupiterSwap(swapOrder, signTransaction)); }
     catch (error) { setMessage(error instanceof Error ? error.message : "Swap failed. No transaction was sent if you rejected signing."); }
     finally { setBusy(false); }
   };
-  return <section className="trade-panel">
+  return <section className={`trade-panel ${swapOrder ? "order-ready" : "quote-preview"}`}>
     <div className="panel-title"><strong>Swap</strong><span className="route-status"><i /> Jupiter route</span></div>
-    <div className="trade-tabs">{(["Buy", "Sell"] as const).map(item => <button key={item} className={(side === item ? "active " : "") + item.toLowerCase()} onClick={() => { setSide(item); clear(); setMessage(""); }}>{item}</button>)}</div>
-    <div className="amount-label"><span>You {side === "Buy" ? "pay" : "sell"}</span><span>{side === "Buy" ? "SOL" : token.symbol}</span></div>
+    <div className="trade-tabs">{(["Buy", "Sell"] as const).map(item => <button key={item} type="button" aria-pressed={side === item} className={(side === item ? "active " : "") + item.toLowerCase()} onClick={() => { setSide(item); setAmount(item === "Buy" ? "0.5" : "1000"); clear(); setMessage(""); }}>{item}</button>)}</div>
+    <div className="amount-label"><span>You pay</span><span>{side === "Buy" ? "SOL" : token.symbol}</span></div>
     <div className="amount-input"><input type="number" min="0" step="any" value={amount} onChange={event => { setAmount(event.target.value); clear(); }} /><span>{side === "Buy" ? "SOL" : token.symbol}</span></div>
     <div className="quick-amounts">{(side === "Buy" ? ["0.1", "0.5", "1"] : ["1000", "10000", "100000"]).map(value => <button key={value} onClick={() => { setAmount(value); clear(); }}>{value}</button>)}</div>
-    <div className="amount-label output-label"><span>You {side === "Buy" ? "receive" : "get"}</span><span className="estimate">{quote ? "SIMULATED QUOTE" : "REQUEST A QUOTE"}</span></div>
+    <div className="amount-label output-label"><span>You receive</span><button type="button" className="estimate" onClick={() => void requestQuote()} disabled={quoting}>{quoting ? "LOADING QUOTE..." : "REQUEST A QUOTE"}</button></div>
     <div className="output-box"><strong>{outputAmount === null ? "—" : outputAmount.toLocaleString("en-US", { maximumFractionDigits: 9 })}</strong><span>{side === "Buy" ? token.symbol : "SOL"}</span></div>
     <div className="slippage-row"><span>Slippage tolerance</span><div>{[50, 100, 300].map(value => <button key={value} className={slippage === value ? "selected" : ""} onClick={() => { setSlippage(value); clear(); }}>{value / 100}%</button>)}</div></div>
     <div className="quote-details"><span>Price impact <strong className={priceImpact > .05 ? "negative" : "positive"}>{quote ? priceImpact.toFixed(2) + "%" : "—"}</strong></span><span>Slippage <strong>{(slippage / 100).toFixed(2)}%</strong></span></div>
     {quote && <div className="trade-review trade-review-live" role="status"><strong>Live pre-sign review</strong><span>Exact input <b>{inputAmountExact} {side === "Buy" ? "SOL" : token.symbol}</b></span><span>Expected output <b>{outputAmountExact} {side === "Buy" ? token.symbol : "SOL"}</b></span><span>Minimum received <b>{minimumOutput} {side === "Buy" ? token.symbol : "SOL"}</b></span><span>Price impact <b className={priceImpactPercent >= 1 ? "negative" : "positive"}>{priceImpactPercent.toFixed(2)}%</b></span><span>Jupiter route <b>{quote.router ?? "Jupiter aggregator"}</b></span><span>Fee mint <b>{quote.feeMint ? short(quote.feeMint) : quote.platformFee?.feeMint ? short(quote.platformFee.feeMint) : "None reported"}</b></span><span>Token verification <b className={token.verified === false ? "negative" : token.verified ? "positive" : ""}>{token.verified === true ? "Verified" : token.verified === false ? "Unverified" : "Not reported"}</b></span><span>Simulation <b className={simulation?.ok ? "positive" : "negative"}>{simulation?.ok ? "Passed" + (simulation.unitsConsumed ? " · " + simulation.unitsConsumed.toLocaleString() + " units" : "") : simulation ? "Failed — request a new quote" : "Checking"}</b></span><span>Quote status <b className={quoteFresh ? "positive" : "negative"}>{quoteFresh ? `Live · refreshes in ${Math.max(0, Math.ceil((12_000 - quoteAge) / 1_000))}s` : "Expired — refreshing"}</b></span>{simulation?.error && <small>{simulation.error}</small>}</div>}
     {warnings.length > 0 && <div className="trade-warnings" role="alert"><strong>Trade warning</strong>{warnings.map(warning => <span key={warning}>{warning}</span>)}</div>}
-    {quote && simulation?.ok && <label className="trade-acknowledgement"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledledged(event.target.checked)} /> I reviewed the output, fees, simulation, and risk warnings.</label>}
+    {swapOrder && simulation?.ok && <label className="trade-acknowledgement"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledledged(event.target.checked)} /> I reviewed the output, fees, simulation, and risk warnings.</label>}
+    {!swapOrder && <button className={"swap-button preview-action " + side.toLowerCase()} onClick={() => { if (!quote) void requestQuote(); else void prepareSwap(); }} disabled={busy || quoting}>{quoting ? "Fetching live quote..." : busy ? "Preparing Jupiter route..." : quote ? <><Wallet size={15} /> Review & sign</> : "Request a quote"}</button>}
     <button className={"swap-button " + side.toLowerCase()} onClick={quote ? confirm : requestQuote} disabled={busy || Boolean(quote && (!simulation?.ok || !acknowledged || !quoteFresh))}>{busy ? (quote ? "Refreshing live route…" : "Fetching route…") : quote ? <><Wallet size={15} /> Confirm & sign</> : "Get quote"}</button>
     {message && <p className="trade-message" role="alert">{message}</p>}{signature && <a className="trade-success" href={"https://solscan.io/tx/" + signature} target="_blank" rel="noreferrer">Swap confirmed <ExternalLink size={12} /></a>}
   </section>;

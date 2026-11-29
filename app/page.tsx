@@ -22,24 +22,53 @@ const solanaAddress = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const price = (value: number) => value >= 1 ? `$${value.toLocaleString("en-US", { maximumFractionDigits: 2 })}` : value >= 0.01 ? `$${value.toFixed(4)}` : `$${value.toPrecision(3)}`;
 const compact = (value: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1, style: "currency", currency: "USD" }).format(value);
 
-function TokenRow({ token, index, pinned }: { token: MarketToken; index: number; pinned: boolean }) {
+function LivePrice({ value }: { value: number }) {
+  const [displayed, setDisplayed] = useState(value);
+  const displayedRef = useRef(value);
+
+  useEffect(() => {
+    const from = displayedRef.current;
+    if (from === value || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      displayedRef.current = value;
+      setDisplayed(value);
+      return;
+    }
+    const start = performance.now();
+    const duration = 850;
+    let frame = 0;
+    const animate = (now: number) => {
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - (1 - progress) ** 3;
+      const next = from + (value - from) * eased;
+      displayedRef.current = next;
+      setDisplayed(next);
+      if (progress < 1) frame = window.requestAnimationFrame(animate);
+    };
+    frame = window.requestAnimationFrame(animate);
+    return () => window.cancelAnimationFrame(frame);
+  }, [value]);
+
+  return <>{price(displayed)}</>;
+}
+
+function TokenRow({ token, index, pinned, tick }: { token: MarketToken; index: number; pinned: boolean; tick?: "up" | "down" }) {
   const up = token.change >= 0;
   return <div className={`token-row${pinned ? " pinned-token" : ""}`}>
     <Link href={`/token/${token.address}`} className="token-identity" aria-label={`Open ${token.name} token page`} onClick={() => setActiveToken(token.address)} onMouseEnter={() => void prefetchBirdeyeToken(token.address)} onFocus={() => void prefetchBirdeyeToken(token.address)}><span className="rank">{String(index + 1).padStart(2, "0")}</span><span className="token-mark" style={{ "--token-color": token.color } as React.CSSProperties}>{token.symbol.slice(0, 2)}</span><span className="token-name"><strong>{token.name}</strong><small>{token.symbol}</small></span></Link>
-    <div className="metric"><strong>{price(token.price)}</strong><small>USD</small></div>
+    <div className={`metric price-metric ${tick ? `price-tick-${tick}` : ""}`}><strong><LivePrice value={token.price} /></strong><small>USD</small></div>
     <div className={`metric change ${up ? "positive" : "negative"}`}><strong>{up ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}{Math.abs(token.change).toFixed(1)}%</strong><small>{token.changeWindow.toUpperCase()}</small></div>
-    <div className="metric"><strong>{compact(token.volume24h)}</strong><small>24H VOL</small></div>
-    <div className="metric"><strong>{compact(token.marketCap)}</strong><small>MARKET CAP</small></div>
+    <div className={`metric ${tick ? `price-tick-${tick}` : ""}`}><strong>{compact(token.volume24h)}</strong><small>24H VOL</small></div>
+    <div className={`metric ${tick ? `price-tick-${tick}` : ""}`}><strong>{compact(token.marketCap)}</strong><small>MARKET CAP</small></div>
     <div className="metric liquidity"><strong>{token.liquidity === undefined ? "—" : compact(token.liquidity)}</strong><small>LIQUIDITY</small></div>
     <Link href={`/token/${token.address}`} className="market-detail" onClick={() => setActiveToken(token.address)}>Live chart</Link><div className="row-actions"><WatchlistButton address={token.address} /><Link href={`/token/${token.address}`} className="row-open" aria-label={`Open ${token.name}`} onClick={() => setActiveToken(token.address)}><ExternalLink size={14} /></Link></div>
   </div>;
 }
 
-function MobileTokenRow({ token, index, pinned }: { token: MarketToken; index: number; pinned: boolean }) {
+function MobileTokenRow({ token, index, pinned, tick }: { token: MarketToken; index: number; pinned: boolean; tick?: "up" | "down" }) {
   const up = token.change >= 0;
   return <Link href={`/token/${token.address}`} className={`mobile-token-row${pinned ? " pinned-token" : ""}`} aria-label={`Open ${token.name} token page`} onClick={() => setActiveToken(token.address)} onMouseEnter={() => void prefetchBirdeyeToken(token.address)} onFocus={() => void prefetchBirdeyeToken(token.address)}>
     <span className="mobile-token-identity"><span className="mobile-token-icon"><span className="token-mark" style={{ "--token-color": token.color } as React.CSSProperties}>{token.symbol.slice(0, 2)}</span><span className="mobile-rank">{index + 1}</span></span><span className="mobile-token-copy"><span><strong>{token.name}</strong><small>{token.symbol}</small></span><em>{compact(token.marketCap)} MC</em></span></span>
-    <span className="mobile-token-quote"><strong>{price(token.price)}</strong><em className={up ? "positive" : "negative"}>{up ? "+" : ""}{token.change.toFixed(1)}% <small>24H</small></em></span>
+    <span className={`mobile-token-quote ${tick ? `price-tick-${tick}` : ""}`}><strong><LivePrice value={token.price} /></strong><em className={up ? "positive" : "negative"}>{up ? "+" : ""}{token.change.toFixed(1)}% <small>24H</small></em></span>
   </Link>;
 }
 
@@ -116,10 +145,13 @@ export default function Home() {
   const [searchResults, setSearchResults] = useState<BirdeyeSearchToken[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
+  const [priceTicks, setPriceTicks] = useState<Record<string, "up" | "down">>({});
   const refreshInFlight = useRef(false);
   const loadMoreInFlight = useRef(false);
   const holderRefreshInFlight = useRef(false);
   const providerRetryAt = useRef(0);
+  const priceSnapshot = useRef<Record<string, number>>({});
+  const priceTickTimer = useRef<number | null>(null);
   const refreshHolders = useCallback(async (addresses: string[]) => {
     if (!addresses.length || holderRefreshInFlight.current) return;
     holderRefreshInFlight.current = true;
@@ -144,6 +176,17 @@ export default function Home() {
       const discovery = specialized ? await fetchBirdeyeDiscovery(activeTab === "New Launches" ? "launches" : "memecoins") : null;
       const live = discovery?.tokens ?? await fetchBirdeyeTokens({ limit: marketFeedSize });
       if (!live.length) throw new Error("The market providers returned no tokens.");
+      const ticks: Record<string, "up" | "down"> = {};
+      for (const token of live) {
+        const previousPrice = priceSnapshot.current[token.address];
+        if (previousPrice !== undefined && token.price !== previousPrice) ticks[token.address] = token.price > previousPrice ? "up" : "down";
+      }
+      priceSnapshot.current = Object.fromEntries(live.map(token => [token.address, token.price]));
+      if (Object.keys(ticks).length) {
+        setPriceTicks(ticks);
+        if (priceTickTimer.current !== null) window.clearTimeout(priceTickTimer.current);
+        priceTickTimer.current = window.setTimeout(() => { setPriceTicks({}); priceTickTimer.current = null; }, 900);
+      }
       setTokens(previous => live.map(token => ({ ...token, holders: token.holders ?? previous.find(current => current.address === token.address)?.holders })));
       void refreshHolders(live.map(token => token.address));
       setUpdated(new Date()); setError("");
@@ -159,7 +202,7 @@ export default function Home() {
   useEffect(() => {
     if (activeTab === "Trending") {
       const cached = readCachedBirdeyeTokens();
-      if (cached) { setTokens(cached.value); setUpdated(new Date(cached.savedAt)); setRefreshing(false); }
+      if (cached) { priceSnapshot.current = Object.fromEntries(cached.value.map(token => [token.address, token.price])); setTokens(cached.value); setUpdated(new Date(cached.savedAt)); setRefreshing(false); }
     }
     const refreshWhenVisible = () => { if (document.visibilityState === "visible") void refresh(); };
     refreshWhenVisible();
@@ -168,7 +211,7 @@ export default function Home() {
     // provider's compute-unit quota. WebSocket streaming is the next step for
     // sub-second feeds on a provider plan that supports it.
     const timer = window.setInterval(refreshWhenVisible, 10_000);
-    return () => { document.removeEventListener("visibilitychange", refreshWhenVisible); window.clearInterval(timer); };
+    return () => { document.removeEventListener("visibilitychange", refreshWhenVisible); window.clearInterval(timer); if (priceTickTimer.current !== null) window.clearTimeout(priceTickTimer.current); };
   }, [activeTab, refresh]);
 
   useEffect(() => {
@@ -256,8 +299,8 @@ export default function Home() {
       {filtersOpen && <section className="discovery-filters" aria-label="Token discovery filters"><div><label>Min liquidity (USD)<input type="number" min="0" value={minimumLiquidity} onChange={event => setMinimumLiquidity(event.target.value)} /></label><label>Min 24h volume (USD)<input type="number" min="0" value={minimumVolume} onChange={event => setMinimumVolume(event.target.value)} /></label><label>Min transparent score<input type="number" min="0" max="100" value={minimumScore} onChange={event => setMinimumScore(event.target.value)} /></label></div><div className="discovery-toggles"><label><input type="checkbox" checked={verifiedOnly} onChange={event => setVerifiedOnly(event.target.checked)} /> Verified only</label><label><input type="checkbox" checked={newPairsOnly} onChange={event => setNewPairsOnly(event.target.checked)} /> New pairs (under 7 days)</label><button onClick={() => { setMinimumLiquidity("0"); setMinimumVolume("0"); setMinimumScore("0"); setVerifiedOnly(false); setNewPairsOnly(false); }}>Reset</button></div><p>Transparent score: liquidity (30), 24h activity (25), holder count (20), verification (15), and market cap (10). Authority and holder-concentration filters remain available on each token&apos;s live safety scan.</p></section>}
       <div className="market-strip"><div className="live-label"><i /> {error ? "MARKET UNAVAILABLE" : "LIVE MARKET"}</div><div className="market-stat"><small>TRACKED TOKENS</small><strong>{visible.length}</strong></div><div className="market-stat"><small>24H VOLUME</small><strong>{compact(totalVolume)}</strong><em>TRACKED TOKENS</em></div><div className="market-stat"><small>TOP 24H MOVER</small><strong>{largestMover?.symbol ?? "—"}</strong><em className={largestMover && largestMover.change >= 0 ? "positive" : "negative"}>{largestMover ? `${largestMover.change >= 0 ? "+" : ""}${largestMover.change.toFixed(1)}%` : "—"}</em></div><div className="market-signal"><span><Sparkles size={14} /></span><small>DATA MODE</small><strong>{error ? "Unavailable" : "Live feed"}</strong></div></div>
       <section className="tokens-section" aria-labelledby="tokens-heading">      <div className="section-topline"><div className="tab-list" role="tablist" aria-label="Token rankings">{tabs.map(tab => <button key={tab} role="tab" data-market-tab={tab} aria-selected={activeTab === tab} className={activeTab === tab ? "selected" : ""} onClick={() => { if (tab !== activeTab) { setRefreshing(true); setAdditionalTokens([]); setVisibleCount(tableSize); setNextOffset(marketFeedSize); setHasMore(tab !== "New Launches" && tab !== "Memecoins"); setPaginationError(""); setActiveTab(tab); } }}>{tab === "Trending" && <Flame size={14} />}{tab}</button>)}</div><div className="table-status"><i className={refreshing ? "refreshing" : ""} />{error ? "Market data unavailable" : refreshing ? `Loading ${activeTab}…` : "Market data live"}<span>·</span>{updated ? `Updated ${updated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : "Syncing market"}</div></div>
-        <div className="token-table" role="table" aria-labelledby="tokens-heading"><div className="table-header" role="row"><span id="tokens-heading" role="columnheader">TOKEN <ChevronDown size={12} /></span><span role="columnheader">PRICE</span><span role="columnheader">24H CHANGE</span><span role="columnheader">24H VOLUME</span><span role="columnheader">MARKET CAP</span><span role="columnheader">LIQUIDITY</span><span role="columnheader">DETAILS</span><span role="columnheader" /></div>{visible.length ? visible.map((token, index) => <TokenRow key={token.address} token={token} index={index} pinned={pinnedAddresses.has(token.address)} />) : <div className="empty-state"><Search size={19} /><strong>{error ? "Live market data unavailable" : "No tokens found"}</strong><span>{error ? "No cached or simulated prices are shown. Check your market-data connection and retry." : "Try another loaded token or paste a token address."}</span></div>}</div>
-        <div className="mobile-token-list" role="list">{visible.length ? visible.map((token, index) => <MobileTokenRow key={token.address} token={token} index={index} pinned={pinnedAddresses.has(token.address)} />) : <div className="empty-state"><Search size={19} /><strong>{error ? "Live market data unavailable" : "No tokens found"}</strong><span>{error ? "No cached or simulated prices are shown. Check your market-data connection and retry." : "Try another loaded token or paste a token address."}</span></div>}</div>
+        <div className="token-table" role="table" aria-labelledby="tokens-heading"><div className="table-header" role="row"><span id="tokens-heading" role="columnheader">TOKEN <ChevronDown size={12} /></span><span role="columnheader">PRICE</span><span role="columnheader">24H CHANGE</span><span role="columnheader">24H VOLUME</span><span role="columnheader">MARKET CAP</span><span role="columnheader">LIQUIDITY</span><span role="columnheader">DETAILS</span><span role="columnheader" /></div>{visible.length ? visible.map((token, index) => <TokenRow key={token.address} token={token} index={index} pinned={pinnedAddresses.has(token.address)} tick={priceTicks[token.address]} />) : <div className="empty-state"><Search size={19} /><strong>{error ? "Live market data unavailable" : "No tokens found"}</strong><span>{error ? "No cached or simulated prices are shown. Check your market-data connection and retry." : "Try another loaded token or paste a token address."}</span></div>}</div>
+        <div className="mobile-token-list" role="list">{visible.length ? visible.map((token, index) => <MobileTokenRow key={token.address} token={token} index={index} pinned={pinnedAddresses.has(token.address)} tick={priceTicks[token.address]} />) : <div className="empty-state"><Search size={19} /><strong>{error ? "Live market data unavailable" : "No tokens found"}</strong><span>{error ? "No cached or simulated prices are shown. Check your market-data connection and retry." : "Try another loaded token or paste a token address."}</span></div>}</div>
         <div className="table-footer">
           <span>Showing <strong>{visible.length}</strong> of <strong>{rankedCount}</strong> loaded tokens{pinnedTokens.length ? ` · ${pinnedTokens.length} pinned` : ""}</span>
           {paginationError && <span role="alert">{paginationError}</span>}

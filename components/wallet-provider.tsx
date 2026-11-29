@@ -50,6 +50,7 @@ function WalletSelector({
   wallets,
   connecting,
   error,
+  notice,
   onClose,
   onSelect,
   onClearError,
@@ -58,6 +59,7 @@ function WalletSelector({
   wallets: WalletOption[];
   connecting: boolean;
   error: string;
+  notice: string;
   onClose: () => void;
   onSelect: (walletId: string) => void;
   onClearError: () => void;
@@ -121,6 +123,7 @@ function WalletSelector({
           })}
         </div>
         {error && <p className="solgain-wallet-error" role="alert">{error}</p>}
+        {notice && <p className="solgain-wallet-notice" role="status">{notice}</p>}
         <p className="solgain-wallet-footnote">SolGain never receives or stores your private keys.</p>
       </section>
     </div>
@@ -155,6 +158,13 @@ function WalletBridge({
   } = useWallet();
   const pendingWallet = useRef<WalletName | null>(null);
   const [connectionPending, setConnectionPending] = useState(false);
+  const [mobileNotice, setMobileNotice] = useState("");
+
+  useEffect(() => {
+    if (sessionStorage.getItem("solgain-mobile-wallet-handoff") !== "external-return") return;
+    sessionStorage.removeItem("solgain-mobile-wallet-handoff");
+    setMobileNotice("You returned to your external browser. Reconnect here, or continue inside your wallet app to approve and swap.");
+  }, []);
 
   const options = useMemo<WalletOption[]>(() => walletChoices.map(choice => {
     const match = wallets.find(({ adapter }) => normalizedName(adapter.name) === choice.id);
@@ -200,7 +210,9 @@ function WalletBridge({
 
     if (!ready) {
       if (isMobileBrowser()) {
-        const target = `${choice.browse}${encodeURIComponent(window.location.href)}?ref=${encodeURIComponent(window.location.origin)}`;
+        sessionStorage.setItem("solgain-mobile-wallet-handoff", "external-return");
+        // The complete current URL (path, query, and hash) is the wallet browse target.
+        const target = `${choice.browse}${encodeURIComponent(window.location.href)}`;
         window.location.href = target;
         return;
       }
@@ -210,7 +222,9 @@ function WalletBridge({
     }
 
     setWalletError("");
-    setModalOpen(true);
+    // The selector has done its job. Let the wallet extension/in-app browser
+    // own the approval interaction and surface the connected badge in place.
+    setModalOpen(false);
     setConnectionPending(true);
     if (wallet?.adapter.name === selected.adapter.name) {
       try {
@@ -279,6 +293,7 @@ function WalletBridge({
         wallets={options}
         connecting={connecting || connectionPending}
         error={walletError}
+        notice={mobileNotice}
         onClose={() => setModalOpen(false)}
         onSelect={walletId => void connectWallet(walletId)}
         onClearError={() => setWalletError("")}

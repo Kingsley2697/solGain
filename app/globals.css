@@ -178,6 +178,11 @@ a { color: inherit; text-decoration: none; }
 .token-name small, .metric small { font-size: 9px; color: #777780; white-space: nowrap; }
 .token-name small i { font-style: normal; color: #5e5d65; }
 .metric { min-width: 0; display: grid; gap: 4px; justify-items: start; font-variant-numeric: tabular-nums; }
+.price-tick-up, .price-tick-down { animation: market-tick 900ms ease-out; border-radius: 3px; }
+.price-tick-up { --tick-color: rgba(53, 239, 135, .32); color: #89f7b1; }
+.price-tick-down { --tick-color: rgba(255, 100, 114, .3); color: #ff9ca5; }
+.price-tick-up strong, .price-tick-down strong { color: inherit !important; }
+@keyframes market-tick { 0% { background: var(--tick-color); box-shadow: 0 0 14px var(--tick-color); transform: translateY(-1px); } 100% { background: transparent; box-shadow: none; transform: translateY(0); } }
 .metric.change strong { display: flex; align-items: center; gap: 2px; }
 .spark-cell { height: 30px; width: 72px; }
 .market-detail { color: #7ee5a3; font-size: 9px; font-weight: 600; }
@@ -459,7 +464,10 @@ a { color: inherit; text-decoration: none; }
 .quick-amounts button { height: 25px; border: 1px solid #2a292f; border-radius: 4px; color: #aaa8b1; background: #18181b; font-size: 8px; cursor: pointer; }
 .quick-amounts button:hover { border-color: #6f5d9d; color: #c9b8ff; }
 .output-label { margin-top: 0; }
-.output-label .estimate { color: #67656e; font-size: 7px; letter-spacing: .5px; }
+.output-label .estimate { border: 0; padding: 0; color: #67656e; background: transparent; font-size: 7px; letter-spacing: .5px; cursor: pointer; }
+.output-label .estimate:hover:not(:disabled) { color: #b7f3ca; }
+.output-label .estimate:disabled { cursor: wait; opacity: .7; }
+.trade-panel.quote-preview > .swap-button:not(.preview-action) { display: none; }
 .output-box { height: 46px; background: #151518; }
 .output-box strong { font-size: 13px; font-weight: 550; font-variant-numeric: tabular-nums; }
 .output-box span { color: #9c9aa4; font-size: 9px; }
@@ -2049,6 +2057,7 @@ body { background: var(--background); }
 .solgain-wallet-arrow { margin-left: auto; color: #8F99AA; font-size: 23px; line-height: 1; }
 .solgain-wallet-selector .solgain-wallet-choice:hover .solgain-wallet-arrow { color: #2962FF; }
 .solgain-wallet-selector > .solgain-wallet-error { margin: 14px 0 0; color: #FF8F98; font-size: 11px; overflow-wrap: anywhere; }
+.solgain-wallet-selector > .solgain-wallet-notice { margin: 14px 0 0; color: #9AB8FF; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 .solgain-wallet-selector > .solgain-wallet-footnote { margin: 17px 0 0; color: #727C8D; font-size: 10px; }
 
 button:not(.sell):not(.danger):not(.theme-toggle):not(:disabled):not(.token-subnav button):not(.token-utilities button):not(.hero-address button):not(.chart-controls button) {
