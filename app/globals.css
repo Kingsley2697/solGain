@@ -71,6 +71,9 @@ a { color: inherit; text-decoration: none; }
 .wallet-button:hover { border-color: #8873c5; background: rgba(167,139,250,.16); }
 .wallet-button.connected { color: #b7f3ca; border-color: #285d3a; background: rgba(34,197,94,.08); }
 .wallet-button:disabled { opacity: .7; cursor: wait; }
+.wallet-account-menu { position: absolute; top: calc(100% + 7px); right: 0; z-index: 20; min-width: 180px; padding: 5px; border: 1px solid #2A2E39; border-radius: 8px; background: #1E222D; box-shadow: 0 14px 36px rgba(0,0,0,.4); }
+.wallet-wrap .wallet-account-menu button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 9px 10px; border: 0 !important; border-radius: 5px; color: #D7DCE8 !important; background: transparent !important; font-size: 12px; text-align: left; cursor: pointer; }
+.wallet-wrap .wallet-account-menu button:hover { color: #FFFFFF !important; background: #2A2E39 !important; }
 .install-app-button { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; border: 1px solid #51446e; border-radius: 6px; background: rgba(167,139,250,.1); color: #ddd2ff; font-size: 11px; cursor: pointer; white-space: nowrap; }
 .install-app-button:hover { border-color: #9278ca; background: rgba(167,139,250,.18); }
 .wallet-error { position: absolute; top: 43px; right: 0; z-index: 4; width: max-content; max-width: 240px; padding: 8px 10px; color: #ffc2c2; background: #251719; border: 1px solid #51282c; border-radius: 5px; font-size: 11px; }
@@ -1919,6 +1922,134 @@ body { background: var(--background); }
 .wallet-adapter-modal-overlay {
   background: rgba(19, 23, 34, .78);
 }
+
+.solgain-wallet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(8, 10, 15, .76);
+  backdrop-filter: blur(5px);
+}
+
+.solgain-wallet-selector {
+  position: relative;
+  width: min(100%, 420px);
+  padding: 28px;
+  border: 1px solid #2A2E39;
+  border-radius: 14px;
+  color: #E8ECF4;
+  background: #1E222D;
+  box-shadow: 0 28px 90px rgba(0, 0, 0, .55);
+  text-align: center;
+}
+
+.solgain-wallet-close {
+  position: absolute;
+  top: 11px;
+  right: 12px;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent !important;
+  border-radius: 7px;
+  color: #A7AFBF !important;
+  background: transparent !important;
+  font-size: 23px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.solgain-wallet-close:hover:not(:disabled) {
+  border-color: #2A2E39 !important;
+  color: #FFFFFF !important;
+  background: #2A2E39 !important;
+}
+
+.solgain-wallet-close:disabled { cursor: wait; opacity: .55; }
+
+.solgain-wallet-mark {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 15px;
+  border-radius: 12px;
+  color: #FFFFFF;
+  background: #2962FF;
+  font-family: var(--font-display), sans-serif;
+  font-size: 23px;
+  font-weight: 800;
+}
+
+.solgain-wallet-selector h2 {
+  margin: 0;
+  color: #F1F3F8;
+  font-size: 19px;
+  font-weight: 700;
+}
+
+.solgain-wallet-selector > p {
+  margin: 8px 0 20px;
+  color: #9BA4B5;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.solgain-wallet-options { display: grid; gap: 9px; }
+
+.solgain-wallet-selector .solgain-wallet-choice {
+  width: 100%;
+  min-height: 62px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #2A2E39 !important;
+  border-radius: 9px;
+  color: #E8ECF4 !important;
+  background: #222631 !important;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+
+.solgain-wallet-selector .solgain-wallet-choice:hover:not(:disabled),
+.solgain-wallet-selector .solgain-wallet-choice:focus-visible {
+  border-color: #2962FF !important;
+  background: #272D3B !important;
+  outline: none;
+}
+
+.solgain-wallet-selector .solgain-wallet-choice:disabled { opacity: .6; cursor: wait; }
+
+.solgain-wallet-icon,
+.solgain-wallet-icon-fallback {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 9px;
+}
+
+.solgain-wallet-icon { object-fit: cover; }
+
+.solgain-wallet-icon-fallback {
+  display: grid;
+  place-items: center;
+  color: #FFFFFF;
+  background: #2A2E39;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.solgain-wallet-choice-copy { min-width: 0; display: grid; gap: 4px; }
+.solgain-wallet-choice-copy strong { color: #F1F3F8; font-size: 13px; font-weight: 650; }
+.solgain-wallet-choice-copy small { color: #8F99AA; font-size: 10px; }
+.solgain-wallet-arrow { margin-left: auto; color: #8F99AA; font-size: 23px; line-height: 1; }
+.solgain-wallet-selector .solgain-wallet-choice:hover .solgain-wallet-arrow { color: #2962FF; }
+.solgain-wallet-selector > .solgain-wallet-error { margin: 14px 0 0; color: #FF8F98; font-size: 11px; overflow-wrap: anywhere; }
+.solgain-wallet-selector > .solgain-wallet-footnote { margin: 17px 0 0; color: #727C8D; font-size: 10px; }
 
 button:not(.sell):not(.danger):not(.theme-toggle):not(:disabled):not(.token-subnav button):not(.token-utilities button):not(.hero-address button):not(.chart-controls button) {
   border-color: transparent;

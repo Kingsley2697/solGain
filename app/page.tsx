@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDownRight, ArrowUpRight, ChevronDown, ExternalLink, Flame, Search, ShieldCheck, SlidersHorizontal, Sparkles, Wallet } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, Check, ChevronDown, Copy, ExternalLink, Flame, Search, ShieldCheck, SlidersHorizontal, Sparkles, Wallet } from "lucide-react";
 import { fetchBirdeyeDiscovery, fetchBirdeyeToken, fetchBirdeyeTokens, prefetchBirdeyeToken, readCachedBirdeyeTokens, searchBirdeyeTokens, type BirdeyeSearchToken } from "@/lib/birdeye";
 import type { MarketToken } from "@/lib/market";
 import { WatchlistButton } from "@/components/watchlist-button";
@@ -50,7 +50,46 @@ function SearchResults({ results, loading, error, onSelect }: { results: Birdeye
 
 function WalletButton() {
   const { publicKey: address, disconnect, connecting, openWalletModal } = useSolanaWallet();
-  return <div className="wallet-wrap"><button className={`wallet-button ${address ? "connected" : ""}`} onClick={() => { if (address) void disconnect(); else openWalletModal(); }} disabled={connecting} title={address ? "Disconnect wallet" : "Connect a Solana wallet"} aria-label={address ? "Disconnect wallet" : "Connect wallet"}><Wallet size={15} /><span>{connecting ? "Connecting" : address ? `${address.slice(0, 4)}…${address.slice(-4)}` : "Connect wallet"}</span>{!address && <ChevronDown size={14} />}</button></div>;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
+
+  const copyAddress = async () => {
+    if (!address) return;
+    try {
+      await navigator.clipboard.writeText(address);
+      setCopyStatus("Address copied");
+    } catch {
+      setCopyStatus("Could not copy address");
+    }
+  };
+
+  return <div className="wallet-wrap">
+    <button
+      className={`wallet-button ${address ? "connected" : ""}`}
+      onClick={() => {
+        if (address) setMenuOpen(open => !open);
+        else openWalletModal();
+      }}
+      disabled={connecting}
+      title={address ? "Wallet options" : "Connect a Solana wallet"}
+      aria-label={address ? `Wallet ${address.slice(0, 4)}…${address.slice(-4)}` : "Connect wallet"}
+      aria-haspopup={address ? "menu" : undefined}
+      aria-expanded={address ? menuOpen : undefined}
+    >
+      <Wallet size={15} />
+      <span>{connecting ? "Connecting" : address ? `${address.slice(0, 4)}…${address.slice(-4)}` : "Connect wallet"}</span>
+      <ChevronDown size={14} />
+    </button>
+    {address && menuOpen && <div className="wallet-account-menu" role="menu" aria-label="Connected wallet options">
+      <button type="button" role="menuitem" onClick={() => void copyAddress()}>
+        {copyStatus === "Address copied" ? <Check size={14} /> : <Copy size={14} />}
+        {copyStatus || "Copy address"}
+      </button>
+      <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void disconnect(); }}>
+        Disconnect
+      </button>
+    </div>}
+  </div>;
 }
 
 export default function Home() {
