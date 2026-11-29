@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Geist, JetBrains_Mono, Plus_Jakarta_Sans, Space_Grotesk } from "next/font/google";
-import Script from "next/script";
 import { PwaRegistration } from "@/components/pwa-registration";
 import { ThemeProvider } from "@/components/theme-provider";
 import { WalletProvider } from "@/components/wallet-provider";
@@ -50,9 +49,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <Script id="theme-init" strategy="beforeInteractive">
-        {`try { const theme = localStorage.getItem("solgain:theme") === "light" ? "light" : "dark"; document.documentElement.dataset.theme = theme; document.documentElement.style.colorScheme = theme; } catch { document.documentElement.dataset.theme = "dark"; document.documentElement.style.colorScheme = "dark"; }`}
-      </Script>
+      <head>
+        <script id="theme-init" dangerouslySetInnerHTML={{ __html: `try { const theme = localStorage.getItem("solgain:theme") === "light" ? "light" : "dark"; document.documentElement.dataset.theme = theme; document.documentElement.style.colorScheme = theme; } catch { document.documentElement.dataset.theme = "dark"; document.documentElement.style.colorScheme = "dark"; }` }} />
+      </head>
       <body
         className={`${spaceGrotesk.variable} ${plusJakartaSans.variable} ${geist.variable} ${jetBrainsMono.variable} font-sans antialiased`}
       >

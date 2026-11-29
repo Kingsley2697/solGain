@@ -1644,6 +1644,15 @@ body { background: var(--background); }
   text-transform: none;
 }
 
+@keyframes welcome-float-horizontal {
+  0%, 100% { transform: translateX(-5px); }
+  50% { transform: translateX(5px); }
+}
+
+.welcome-title {
+  animation: welcome-float-horizontal 3.6s ease-in-out infinite;
+}
+
 @media (max-width: 760px) {
   .history-main {
     width: auto;
