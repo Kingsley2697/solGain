@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { PublicKey } from "@solana/web3.js";
 import { isRateLimited, isSameOrigin } from "@/lib/api-security";
 
-const JUPITER_QUOTE_URL = "https://api.jup.ag/swap/v1/quote";
+const JUPITER_ORDER_URL = "https://api.jup.ag/swap/v2/order";
 
-// Route-only quotes deliberately do not require a wallet/taker. This keeps the
-// estimated output live while the user is still deciding whether to connect.
+// V2 /order deliberately omits taker for a quote-only response (transaction:
+// null). Adding taker later through /api/jupiter/order produces the same V2
+// order shape with a ready-to-sign transaction.
 export async function GET(request: NextRequest) {
   if (!isSameOrigin(request)) return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   if (isRateLimited(request.headers, "jupiter-quote", 30, 60_000)) return NextResponse.json({ error: "Too many quote requests. Please wait a minute." }, { status: 429 });
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
 
   const params = new URLSearchParams({ inputMint, outputMint, amount, slippageBps: String(slippageBps) });
   try {
-    const upstream = await fetch(`${JUPITER_QUOTE_URL}?${params}`, { headers: { "x-api-key": apiKey }, cache: "no-store", signal: AbortSignal.timeout(8_000) });
+    const upstream = await fetch(`${JUPITER_ORDER_URL}?${params}`, { headers: { "x-api-key": apiKey }, cache: "no-store", signal: AbortSignal.timeout(8_000) });
     const payload = await upstream.json().catch(() => ({}));
     return NextResponse.json(payload, { status: upstream.status, headers: { "Cache-Control": "no-store, max-age=0" } });
   } catch {

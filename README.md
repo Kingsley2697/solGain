@@ -25,10 +25,24 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SECRET_KEY=
 WALLET_AUTH_SECRET=
 JUPITER_API_KEY=
+COINGECKO_PRO_API_KEY=
+COINGECKO_DEMO_API_KEY=
 NEXT_PUBLIC_SITE_URL=
 ```
 
-Only the Supabase URL is browser-visible. `SUPABASE_SECRET_KEY`, `WALLET_AUTH_SECRET`, Birdeye, Helius, and Jupiter keys stay server-only behind same-origin, rate-limited API routes. Never place a server secret in any `NEXT_PUBLIC_` value. Generate `WALLET_AUTH_SECRET` with `openssl rand -base64 48`. Copy `.env.example` to `.env.local` and populate the values for a new environment.
+Only the Supabase URL is browser-visible. `SUPABASE_SECRET_KEY`, `WALLET_AUTH_SECRET`, Birdeye, Helius, Jupiter, and CoinGecko keys stay server-only behind same-origin, rate-limited API routes. Never place a server secret in any `NEXT_PUBLIC_` value. `COINGECKO_PRO_API_KEY` is preferred and `COINGECKO_DEMO_API_KEY` is optional. Generate `WALLET_AUTH_SECRET` with `openssl rand -base64 48`. Copy `.env.example` to `.env.local` and populate the values for a new environment.
+
+## Execution-Quality & Slippage Cost Analyzer
+
+Built starting December 1, 2026 for the CoinGecko x Superteam Solana Hackathon, Trading & Financial Markets track, this feature measures the practical cost of trading rather than showing only a route quote.
+
+- The token swap panel calculates its estimated output continuously, supports explicit quote refresh, and shows a CoinGecko-attributed pool-depth audit: best Solana venue, TVL, order size as a share of pool liquidity, thin-liquidity warning, and DEX/reference-price spread.
+- History includes an **Execution Quality** panel. It loads for the connected wallet and also accepts any public Solana wallet. Supply the mint being inspected to compare indexed fills with one-minute market candles. It reports total execution drag, average slippage, best/worst fill, an A–F grade, and a per-trade breakdown.
+- The markets screener refreshes live price and amount readouts, briefly highlighting increases green and decreases red.
+
+Server routes use the following CoinGecko Onchain endpoints: `/onchain/networks/solana/tokens/{token_address}/pools`, `/onchain/simple/networks/solana/token_price/{addresses}`, `/onchain/networks/solana/wallets/{address}/trades`, `/onchain/wallets/{address}/pnl`, and `/onchain/networks/solana/pools/{pool_address}/ohlcv/minute?before_timestamp=…`. Pool/price reads are cached for 20 seconds and historical candles for 300 seconds.
+
+The data client tries CoinGecko Pro with `x-cg-pro-api-key`, then CoinGecko Demo with `x-cg-demo-api-key` when Pro is absent, unauthorized, or rate-limited. If no keyed plan is available (including after December 31, 2026), it maps pool, reference-price, and one-minute candle requests to keyless GeckoTerminal v2. Wallet-only Analyst endpoints gracefully fall back to public Solana RPC discovery and clearly report when parsed fills are unavailable; it never fabricates execution metrics. This keeps the swap audit operational without exposing credentials or failing the interface when a hackathon plan expires.
 
 ## Jupiter target orders and DCA
 

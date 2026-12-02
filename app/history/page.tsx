@@ -7,6 +7,7 @@ import { MobileDock } from "@/components/mobile-dock";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useSolanaWallet } from "@/components/wallet-provider";
 import { getWalletHistory, type WalletTransaction } from "@/lib/helius";
+import { ExecutionQuality } from "@/components/execution-quality";
 
 const shortSignature = (signature: string) => `${signature.slice(0, 7)}…${signature.slice(-7)}`;
 
@@ -76,6 +77,7 @@ export default function HistoryPage() {
           <div><p className="eyebrow">SOLANA MAINNET</p><h1>Transaction history</h1></div>
           {owner && <button className="refresh-button" onClick={() => void load(owner)} disabled={loading} aria-label="Refresh transaction history"><RefreshCw size={15} /></button>}
         </div>
+        <ExecutionQuality connectedWallet={owner} />
         {!owner ? (
           <section className="history-empty">
             <span><Wallet size={21} /></span>

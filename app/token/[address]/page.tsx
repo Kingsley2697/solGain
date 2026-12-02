@@ -16,6 +16,8 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { setActiveToken } from "@/lib/active-token";
 import PriceChart from "./PriceChart";
 import { TokenSearchModal } from "./TokenSearchModal";
+import { PoolAudit } from "@/components/pool-audit";
+import { addExitOrder, exitOrdersChangedEvent, hasActiveExitLevels, readExitOrders, removeExitOrder, updateExitOrder, type ExitOrder, type ExitTarget, type ExitTargetId } from "@/lib/exit-orders";
 
 type TradeSide = "Buy" | "Sell";
 type TradingMode = "instant" | "strategy";
@@ -44,10 +46,17 @@ function relativeAge(timestamp: number) {
   return hours < 24 ? `${hours || 1}h ago` : `${Math.floor(hours / 24)}d ago`;
 }
 
-function TradePanel({ token, risk, riskUnavailable }: { token: MarketToken; risk: TokenRisk | null; riskUnavailable: boolean }) {
+type TargetDraft = { id: ExitTargetId; price: string; allocation: string };
+const defaultTargets = (price: number): TargetDraft[] => [
+  { id: "tp1", price: String(price * 1.25), allocation: "40" },
+  { id: "tp2", price: String(price * 1.6), allocation: "35" },
+  { id: "tp3", price: String(price * 2.2), allocation: "25" },
+];
+
+function TradePanel({ token, risk, riskUnavailable, solUsd, onExitOrdersChange }: { token: MarketToken; risk: TokenRisk | null; riskUnavailable: boolean; solUsd: number | null; onExitOrdersChange: (orders: ExitOrder[]) => void }) {
   const { publicKey, signTransaction, connect } = useSolanaWallet();
   const [side, setSide] = useState<TradeSide>("Buy");
-  const [amount, setAmount] = useState("0.5");
+  const [amount, setAmount] = useState("");
   const [slippage, setSlippage] = useState(100);
   const [quote, setQuote] = useState<JupiterQuote | null>(null);
   const [swapOrder, setSwapOrder] = useState<JupiterQuote | null>(null);
@@ -59,9 +68,35 @@ function TradePanel({ token, risk, riskUnavailable }: { token: MarketToken; risk
   const [signature, setSignature] = useState("");
   const [quotedAt, setQuotedAt] = useState<number | null>(null);
   const [quoteAge, setQuoteAge] = useState(0);
+  const [exitOrders, setExitOrders] = useState<ExitOrder[]>([]);
+  const [targetsOpen, setTargetsOpen] = useState(false);
+  const [positionAmount, setPositionAmount] = useState("");
+  const [stopPrice, setStopPrice] = useState("");
+  const [targetDrafts, setTargetDrafts] = useState<TargetDraft[]>([]);
+  const [exitAlert, setExitAlert] = useState("");
+  const targetsInitializedFor = useRef("");
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("side") === "sell") setSide("Sell");
   }, []);
+  useEffect(() => {
+    if (!token.price || targetsInitializedFor.current === token.address) return;
+    const entry = token.price;
+    setStopPrice(String(entry * .85));
+    setTargetDrafts(defaultTargets(entry));
+    setPositionAmount("");
+    targetsInitializedFor.current = token.address;
+  }, [token.address, token.price]);
+  useEffect(() => {
+    const sync = () => {
+      const orders = publicKey ? readExitOrders(publicKey, token.address) : [];
+      setExitOrders(orders);
+      onExitOrdersChange(orders);
+    };
+    sync();
+    window.addEventListener(exitOrdersChangedEvent, sync);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener(exitOrdersChangedEvent, sync); window.removeEventListener("storage", sync); };
+  }, [onExitOrdersChange, publicKey, token.address]);
   const clear = () => { setQuote(null); setSwapOrder(null); setSimulation(null); setAcknowledledged(false); setSignature(""); setQuotedAt(null); };
   const inputDecimals = side === "Buy" ? 9 : risk?.decimals ?? 6;
   const outputDecimals = side === "Buy" ? risk?.decimals ?? 6 : 9;
@@ -72,6 +107,7 @@ function TradePanel({ token, risk, riskUnavailable }: { token: MarketToken; risk
   const priceImpact = Number(quote?.priceImpactPct ?? 0);
   const priceImpactPercent = priceImpact * 100;
   const quoteFresh = quotedAt !== null && quoteAge < quoteTtlMs;
+  const orderSizeUsd = side === "Buy" ? Number(amount) * (solUsd ?? 0) : Number(amount) * token.price;
   const tokenIsNew = token.createdAt !== undefined && token.createdAt <= Date.now() && Date.now() - token.createdAt < 7 * 24 * 60 * 60 * 1000;
   const warnings = [
     ...(riskUnavailable ? ["Risk scan is unavailable. Verify this token independently before trading."] : []),
@@ -120,6 +156,46 @@ function TradePanel({ token, risk, riskUnavailable }: { token: MarketToken; risk
     return () => window.clearTimeout(timer);
   }, [publicKey, quote, requestQuote]);
 
+  const updateTargetDraft = (id: ExitTargetId, update: Partial<TargetDraft>) => setTargetDrafts(current => current.map(target => target.id === id ? { ...target, ...update } : target));
+  const setTargetPercent = (id: ExitTargetId, value: string) => {
+    const percent = Number(value);
+    updateTargetDraft(id, { price: Number.isFinite(percent) ? String(token.price * (1 + percent / 100)) : "" });
+  };
+  const stopPercent = stopPrice && token.price ? ((Number(stopPrice) / token.price) - 1) * 100 : 0;
+  const allocationTotal = targetDrafts.reduce((sum, target) => sum + (Number(target.allocation) || 0), 0);
+  const riskDistance = token.price - Number(stopPrice);
+  const weightedReward = targetDrafts.reduce((sum, target) => sum + Math.max(0, Number(target.price) - token.price) * (Number(target.allocation) || 0) / 100, 0);
+  const riskReward = riskDistance > 0 ? weightedReward / riskDistance : null;
+  const addTargets = () => {
+    if (!publicKey) { setMessage("Connect a wallet before arming SL / TP targets."); return; }
+    const position = Number(positionAmount);
+    const stop = Number(stopPrice);
+    const targets: ExitTarget[] = targetDrafts.map(target => ({ id: target.id, price: Number(target.price), allocation: Number(target.allocation) }));
+    if (!Number.isFinite(position) || position <= 0) { setMessage(`Enter the ${token.symbol} position amount to protect.`); return; }
+    if (!Number.isFinite(stop) || stop <= 0 || stop >= token.price) { setMessage("Set a stop-loss price below the current price."); return; }
+    if (targets.some(target => !Number.isFinite(target.price) || target.price <= token.price || !Number.isFinite(target.allocation) || target.allocation <= 0) || Math.abs(allocationTotal - 100) > .0001) { setMessage("Each take-profit must be above the current price and TP allocations must total 100%."); return; }
+    const order: ExitOrder = { id: typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, wallet: publicKey, tokenAddress: token.address, tokenSymbol: token.symbol, positionAmount: position, entryPrice: token.price, stopLoss: { price: stop }, targets, createdAt: Date.now() };
+    addExitOrder(order);
+    setMessage(""); setTargetsOpen(false);
+    if (typeof Notification !== "undefined" && Notification.permission === "default") void Notification.requestPermission();
+  };
+  useEffect(() => {
+    if (!publicKey || !exitOrders.length || !Number.isFinite(token.price) || token.price <= 0) return;
+    for (const order of exitOrders.filter(hasActiveExitLevels)) {
+      const stopTriggered = !order.stopLoss.triggered && token.price <= order.stopLoss.price;
+      const targetHits = stopTriggered ? [] : order.targets.filter(target => !target.triggered && token.price >= target.price);
+      if (!stopTriggered && !targetHits.length) continue;
+      const amountToSell = stopTriggered ? order.positionAmount : targetHits.reduce((sum, target) => sum + order.positionAmount * target.allocation / 100, 0);
+      updateExitOrder(order.id, current => stopTriggered
+        ? { ...current, stopLoss: { ...current.stopLoss, triggered: true }, targets: current.targets.map(target => ({ ...target, triggered: true })) }
+        : (() => { const targets = current.targets.map(target => targetHits.some(hit => hit.id === target.id) ? { ...target, triggered: true } : target); return { ...current, targets, stopLoss: targets.every(target => target.triggered) ? { ...current.stopLoss, triggered: true } : current.stopLoss }; })());
+      const label = stopTriggered ? "Stop-loss" : targetHits.map(target => target.id.toUpperCase()).join(" + ");
+      const notice = `${label} hit at $${token.price.toPrecision(6)}. Sell ${amountToSell.toLocaleString(undefined, { maximumFractionDigits: 9 })} ${token.symbol} when ready.`;
+      setExitAlert(notice); setSide("Sell"); setAmount(String(amountToSell)); setQuote(null); setSwapOrder(null); setSimulation(null); setAcknowledledged(false); setQuotedAt(null);
+      if (typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(`${token.symbol} ${label} triggered`, { body: notice });
+    }
+  }, [exitOrders, publicKey, token.price, token.symbol]);
+
   const prepareSwap = async () => {
     if (!publicKey) { try { await connect(); } catch (error) { setMessage(error instanceof Error ? error.message : "Connect a wallet to trade."); } return; }
     const value = Number(amount);
@@ -142,15 +218,28 @@ function TradePanel({ token, risk, riskUnavailable }: { token: MarketToken; risk
   };
   return <section className={`trade-panel ${swapOrder ? "order-ready" : "quote-preview"}`}>
     <div className="panel-title"><strong>Swap</strong><span className="route-status"><i /> Jupiter route</span></div>
-    <div className="trade-tabs">{(["Buy", "Sell"] as const).map(item => <button key={item} type="button" aria-pressed={side === item} className={(side === item ? "active " : "") + item.toLowerCase()} onClick={() => { setSide(item); setAmount(item === "Buy" ? "0.5" : "1000"); clear(); setMessage(""); }}>{item}</button>)}</div>
+    <div className="trade-tabs">{(["Buy", "Sell"] as const).map(item => <button key={item} type="button" aria-pressed={side === item} className={(side === item ? "active " : "") + item.toLowerCase()} onClick={() => { setSide(item); setAmount(item === "Buy" ? "" : "1000"); clear(); setMessage(""); }}>{item}</button>)}</div>
     <div className="amount-label"><span>You pay</span><span>{side === "Buy" ? "SOL" : token.symbol}</span></div>
     <div className="amount-input"><input type="number" min="0" step="any" value={amount} onChange={event => { setAmount(event.target.value); clear(); }} /><span>{side === "Buy" ? "SOL" : token.symbol}</span></div>
     <div className="quick-amounts">{(side === "Buy" ? ["0.1", "0.5", "1"] : ["1000", "10000", "100000"]).map(value => <button key={value} onClick={() => { setAmount(value); clear(); }}>{value}</button>)}</div>
+    {exitAlert && <div className="exit-alert" role="alert"><strong>Exit target triggered</strong><span>{exitAlert}</span><button type="button" onClick={() => setExitAlert("")} aria-label="Dismiss exit alert">×</button></div>}
+    <section className="exit-orders-module">
+      <button type="button" className="exit-orders-heading" aria-expanded={targetsOpen} onClick={() => setTargetsOpen(open => !open)}><span><strong>SL &amp; TP1 / TP2 / TP3 Targets</strong><small>Local price monitor · Jupiter-ready exit</small></span><b>{targetsOpen ? "−" : "+"}</b></button>
+      {targetsOpen && <div className="exit-order-form">
+        <label className="exit-position">Position amount <input type="number" min="0" step="any" value={positionAmount} onChange={event => setPositionAmount(event.target.value)} placeholder={`Amount of ${token.symbol}`} /><span>{token.symbol}</span></label>
+        <div className="exit-level stop"><strong>Stop-loss <em>SELL 100%</em></strong><label>Price <input type="number" min="0" step="any" value={stopPrice} onChange={event => setStopPrice(event.target.value)} /></label><label>% drop <input type="number" max="0" step="any" value={Number.isFinite(stopPercent) ? stopPercent.toFixed(2) : ""} onChange={event => { const value = Number(event.target.value); setStopPrice(Number.isFinite(value) ? String(token.price * (1 + value / 100)) : ""); }} /></label></div>
+        {targetDrafts.map(target => { const percent = token.price ? ((Number(target.price) / token.price) - 1) * 100 : 0; return <div className="exit-level target" key={target.id}><strong>{target.id.toUpperCase()}</strong><label>Price <input type="number" min="0" step="any" value={target.price} onChange={event => updateTargetDraft(target.id, { price: event.target.value })} /></label><label>% gain <input type="number" min="0" step="any" value={Number.isFinite(percent) ? percent.toFixed(2) : ""} onChange={event => setTargetPercent(target.id, event.target.value)} /></label><label>Sell % <input type="number" min="0" max="100" step="any" value={target.allocation} onChange={event => updateTargetDraft(target.id, { allocation: event.target.value })} /></label></div>; })}
+        <div className="risk-reward"><span>Live R:R <b>{riskReward === null ? "—" : `1 : ${riskReward.toFixed(2)}`}</b></span><span>TP allocation <b className={allocationTotal > 100.0001 ? "negative" : ""}>{allocationTotal.toFixed(0)}%</b></span><span>Entry <b>${token.price.toPrecision(6)}</b></span></div>
+        <button type="button" className="arm-exit-orders" onClick={addTargets}>Arm SL / TP targets</button>
+      </div>}
+      {exitOrders.length > 0 && <div className="active-exit-orders"><strong>Active SL / TP Orders</strong>{exitOrders.filter(hasActiveExitLevels).map(order => <div className="active-exit-order" key={order.id}><div><b>{order.positionAmount.toLocaleString(undefined, { maximumFractionDigits: 6 })} {token.symbol}</b><small>Armed {new Date(order.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small></div><div className="active-exit-levels">{!order.stopLoss.triggered && <span className="sl">SL ${order.stopLoss.price.toPrecision(5)} · {(((order.stopLoss.price / token.price) - 1) * 100).toFixed(1)}% away</span>}{order.targets.filter(target => !target.triggered).map(target => <span className="tp" key={target.id}>{target.id.toUpperCase()} ${target.price.toPrecision(5)} · {(((target.price / token.price) - 1) * 100).toFixed(1)}% away · {target.allocation}%</span>)}</div><button type="button" onClick={() => removeExitOrder(order.id)}>Cancel</button></div>)}</div>}
+    </section>
     <div className="amount-label output-label"><span>You receive</span><button type="button" className="estimate" onClick={() => void requestQuote()} disabled={quoting}>{quoting ? "LOADING QUOTE..." : "REQUEST A QUOTE"}</button></div>
     <div className="output-box"><strong>{outputAmount === null ? "—" : outputAmount.toLocaleString("en-US", { maximumFractionDigits: 9 })}</strong><span>{side === "Buy" ? token.symbol : "SOL"}</span></div>
     <div className="slippage-row"><span>Slippage tolerance</span><div>{[50, 100, 300].map(value => <button key={value} className={slippage === value ? "selected" : ""} onClick={() => { setSlippage(value); clear(); }}>{value / 100}%</button>)}</div></div>
     <div className="quote-details"><span>Price impact <strong className={priceImpact > .05 ? "negative" : "positive"}>{quote ? priceImpact.toFixed(2) + "%" : "—"}</strong></span><span>Slippage <strong>{(slippage / 100).toFixed(2)}%</strong></span></div>
     {quote && <div className="trade-review trade-review-live" role="status"><strong>Live pre-sign review</strong><span>Exact input <b>{inputAmountExact} {side === "Buy" ? "SOL" : token.symbol}</b></span><span>Expected output <b>{outputAmountExact} {side === "Buy" ? token.symbol : "SOL"}</b></span><span>Minimum received <b>{minimumOutput} {side === "Buy" ? token.symbol : "SOL"}</b></span><span>Price impact <b className={priceImpactPercent >= 1 ? "negative" : "positive"}>{priceImpactPercent.toFixed(2)}%</b></span><span>Jupiter route <b>{quote.router ?? "Jupiter aggregator"}</b></span><span>Fee mint <b>{quote.feeMint ? short(quote.feeMint) : quote.platformFee?.feeMint ? short(quote.platformFee.feeMint) : "None reported"}</b></span><span>Token verification <b className={token.verified === false ? "negative" : token.verified ? "positive" : ""}>{token.verified === true ? "Verified" : token.verified === false ? "Unverified" : "Not reported"}</b></span><span>Simulation <b className={simulation?.ok ? "positive" : "negative"}>{simulation?.ok ? "Passed" + (simulation.unitsConsumed ? " · " + simulation.unitsConsumed.toLocaleString() + " units" : "") : simulation ? "Failed — request a new quote" : "Checking"}</b></span><span>Quote status <b className={quoteFresh ? "positive" : "negative"}>{quoteFresh ? `Live · refreshes in ${Math.max(0, Math.ceil((12_000 - quoteAge) / 1_000))}s` : "Expired — refreshing"}</b></span>{simulation?.error && <small>{simulation.error}</small>}</div>}
+    <PoolAudit tokenAddress={token.address} orderSizeUsd={Number.isFinite(orderSizeUsd) ? orderSizeUsd : 0} />
     {warnings.length > 0 && <div className="trade-warnings" role="alert"><strong>Trade warning</strong>{warnings.map(warning => <span key={warning}>{warning}</span>)}</div>}
     {swapOrder && simulation?.ok && <label className="trade-acknowledgement"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledledged(event.target.checked)} /> I reviewed the output, fees, simulation, and risk warnings.</label>}
     {!swapOrder && <button className={"swap-button preview-action " + side.toLowerCase()} onClick={() => { if (!quote) void requestQuote(); else void prepareSwap(); }} disabled={busy || quoting}>{quoting ? "Fetching live quote..." : busy ? "Preparing Jupiter route..." : quote ? <><Wallet size={15} /> Review & sign</> : "Request a quote"}</button>}
@@ -179,7 +268,9 @@ export default function TokenPage() {
   const [alertOpen, setAlertOpen] = useState(false);
   const [detailTab, setDetailTab] = useState<DetailTab>("Overview");
   const [tradingMode, setTradingMode] = useState<TradingMode>("instant");
+  const [exitOrders, setExitOrders] = useState<ExitOrder[]>([]);
   const marketRequestInFlight = useRef(false);
+  const handleExitOrdersChange = useCallback((orders: ExitOrder[]) => setExitOrders(orders), []);
   useEffect(() => { setActiveToken(address); }, [address]);
   useEffect(() => {
     let active = true;
@@ -265,7 +356,7 @@ export default function TokenPage() {
             <button className="hero-alert-button" onClick={() => setAlertOpen(true)}><Bell size={16} /><span>Price alert</span></button>
             <div className="hero-metrics"><div><span>MARKET CAP</span><strong>{money(token.marketCap)}</strong></div><div><span>LIQUIDITY</span><strong>{token.liquidity === undefined ? "Not reported" : money(token.liquidity)}</strong></div><div><span>HOLDERS</span><strong>{token.holders?.toLocaleString() ?? "Not reported"}</strong></div></div>
           </section>
-          <div id="markets"><span id="activity" /><PriceChart address={token.address} token={token} expandActivity={detailTab === "Activity"} /></div>
+          <div id="markets"><span id="activity" /><PriceChart address={token.address} token={token} expandActivity={detailTab === "Activity"} exitOrders={exitOrders} /></div>
         </div>
         <aside className="token-sidebar">
           <section className="trade-mode-picker">
@@ -275,7 +366,8 @@ export default function TokenPage() {
               <button className={tradingMode === "strategy" ? "selected" : ""} onClick={() => setTradingMode("strategy")}><strong>Target / DCA</strong><small>Automate later with a limited Jupiter-managed deposit.</small></button>
             </div>
           </section>
-          {tradingMode === "instant" ? <TradePanel token={token} risk={risk} riskUnavailable={riskUnavailable} /> : <TriggerStrategy token={token} decimals={risk?.decimals} />}
+          <div hidden={tradingMode !== "instant"}><TradePanel token={token} risk={risk} riskUnavailable={riskUnavailable} solUsd={solUsd} onExitOrdersChange={handleExitOrdersChange} /></div>
+          {tradingMode === "strategy" && <TriggerStrategy token={token} decimals={risk?.decimals} />}
           <TokenAlerts token={token} />
           <div id="info"><SafetyPanel risk={risk} unavailable={riskUnavailable} /></div>
           <div className="sidebar-link"><span>Trade at your own risk</span><a href={"https://birdeye.so/token/" + token.address + "?chain=solana"} target="_blank" rel="noreferrer">View on Birdeye <ArrowLeft size={12} /></a></div>

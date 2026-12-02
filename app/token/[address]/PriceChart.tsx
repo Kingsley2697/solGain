@@ -1,11 +1,12 @@
 "use client";
 
 import { AreaSeries, BaselineSeries, CandlestickSeries, ColorType, createChart, type UTCTimestamp } from "lightweight-charts";
-import { Expand, LineChart, Settings2 } from "lucide-react";
+import { BarChart3, Expand, LineChart, Settings2 } from "lucide-react";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { MarketToken } from "@/lib/market";
 import { useTheme } from "@/components/theme-provider";
 import { TokenCommunityNews } from "./TokenCommunityNews";
+import type { ExitOrder } from "@/lib/exit-orders";
 
 const ranges = ["1h", "24h", "7d", "30d", "90d", "1y", "All"] as const;
 const periods = ["24h", "7d", "30d", "YTD"] as const;
@@ -14,16 +15,39 @@ type Period = (typeof periods)[number];
 type ChartType = "area" | "candles";
 type ChartState = "loading" | "live" | "reconnecting" | "unavailable";
 type OhlcvItem = { unixTime?: number; time?: number; o?: number; h?: number; l?: number; c?: number; v?: number };
+type Candle = { time: UTCTimestamp; open: number; high: number; low: number; close: number; volume: number };
+type VolumeBucket = { low: number; high: number; up: number; down: number; total: number };
 
-function readCandles(items: OhlcvItem[]) {
+function readCandles(items: OhlcvItem[]): Candle[] {
   return items.map(item => ({ time: Number(item.unixTime ?? item.time) as UTCTimestamp, open: Number(item.o), high: Number(item.h), low: Number(item.l), close: Number(item.c), volume: Number(item.v) })).filter(item => Number.isFinite(item.time) && item.time > 0 && [item.open, item.high, item.low, item.close].every(value => Number.isFinite(value) && value > 0));
+}
+
+function volumeProfile(candles: Candle[], binCount = 28) {
+  if (!candles.length) return { buckets: [] as VolumeBucket[], poc: -1, max: 0 };
+  const low = Math.min(...candles.map(candle => candle.low));
+  const high = Math.max(...candles.map(candle => candle.high));
+  const size = (high - low) / binCount || Math.max(high * .001, .00000001);
+  const buckets = Array.from({ length: binCount }, (_, index) => ({ low: low + index * size, high: low + (index + 1) * size, up: 0, down: 0, total: 0 }));
+  for (const candle of candles) {
+    const start = Math.max(0, Math.min(binCount - 1, Math.floor((candle.low - low) / size)));
+    const end = Math.max(0, Math.min(binCount - 1, Math.floor((candle.high - low) / size)));
+    const volume = Math.max(0, candle.volume || 0) / Math.max(1, end - start + 1);
+    for (let index = start; index <= end; index += 1) { if (candle.close >= candle.open) buckets[index].up += volume; else buckets[index].down += volume; buckets[index].total += volume; }
+  }
+  const max = Math.max(...buckets.map(bucket => bucket.total), 0);
+  const poc = buckets.reduce((best, bucket, index) => bucket.total > (buckets[best]?.total ?? -1) ? index : best, 0);
+  return { buckets, poc, max };
 }
 
 function compact(value?: number) {
   return value === undefined || !Number.isFinite(value) ? "Not reported" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 }).format(value);
 }
 
-export default function PriceChart({ address, token, expandActivity = false }: { address: string; token: MarketToken; expandActivity?: boolean }) {
+function currentPrice(value: number) {
+  return value < .01 ? value.toPrecision(4) : value.toLocaleString("en-US", { maximumFractionDigits: 6 });
+}
+
+export default function PriceChart({ address, token, expandActivity = false, exitOrders = [] }: { address: string; token: MarketToken; expandActivity?: boolean; exitOrders?: ExitOrder[] }) {
   const { theme } = useTheme();
   const host = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState<Range>("24h");
@@ -39,6 +63,9 @@ export default function PriceChart({ address, token, expandActivity = false }: {
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [period, setPeriod] = useState<Period>("24h");
   const [periodPerformance, setPeriodPerformance] = useState<number | null>(null);
+  const [showVolumeProfile, setShowVolumeProfile] = useState(false);
+  const [profile, setProfile] = useState<{ buckets: VolumeBucket[]; poc: number; max: number }>({ buckets: [], poc: -1, max: 0 });
+  const exitMarkerKey = exitOrders.map(order => `${order.id}:${order.stopLoss.price}:${order.stopLoss.triggered ? 1 : 0}:${order.targets.map(target => `${target.id}:${target.price}:${target.triggered ? 1 : 0}`).join(",")}`).join("|");
 
   useEffect(() => {
     if (expandActivity) setInsightOpen(true);
@@ -79,8 +106,18 @@ export default function PriceChart({ address, token, expandActivity = false }: {
         if (!response.ok) throw new Error("Chart request failed");
         const payload = await response.json() as { data?: { items?: OhlcvItem[] } }; const candles = readCandles(payload.data?.items ?? []);
         if (!candles.length) throw new Error("No chart data"); if (!active) return;
+        setProfile(volumeProfile(candles));
         candleSeries?.setData(candles);
         if (priceSeries) { const baseline = candles[0]?.close ?? token.price; if (showBaseline && "applyOptions" in priceSeries) priceSeries.applyOptions({ baseValue: { type: "price", price: baseline } }); priceSeries.setData(candles.map(item => ({ time: item.time, value: item.close }))); }
+        // OHLCV points are historical candle closes (15 minutes on the default
+        // view), while the headline is the current token quote. Put that same
+        // current quote on the chart so the two displays never imply different
+        // live prices, without fabricating a candle that has not closed yet.
+        (candleSeries ?? priceSeries)?.createPriceLine({ price: token.price, color: themeColor("--accent", "#14f195"), lineWidth: 1, title: "LIVE" });
+        exitOrders.forEach(order => {
+          if (!order.stopLoss.triggered) (candleSeries ?? priceSeries)?.createPriceLine({ price: order.stopLoss.price, color: negative, lineWidth: 2, lineStyle: 2, title: "SL" });
+          order.targets.filter(target => !target.triggered).forEach(target => (candleSeries ?? priceSeries)?.createPriceLine({ price: target.price, color: positive, lineWidth: 2, lineStyle: 2, title: target.id.toUpperCase() }));
+        });
         const now = Date.now();
         const periodStart = period === "24h" ? now - 86_400_000 : period === "7d" ? now - 7 * 86_400_000 : period === "30d" ? now - 30 * 86_400_000 : new Date(new Date().getFullYear(), 0, 1).getTime();
         const periodOpen = candles.find(item => Number(item.time) * 1_000 >= periodStart)?.close;
@@ -92,18 +129,27 @@ export default function PriceChart({ address, token, expandActivity = false }: {
     void load();
     const observer = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width; const height = entries[0]?.contentRect.height; if (width && height) chart.applyOptions({ width, height }); }); observer.observe(element);
     return () => { active = false; abort?.abort(); if (retryTimer) window.clearTimeout(retryTimer); observer.disconnect(); chart.remove(); };
-  }, [address, chartType, range, showBaseline, showGrid, logScale, theme, token.change, token.price, period]);
+  }, [address, chartType, range, showBaseline, showGrid, logScale, theme, token.change, token.price, period, exitMarkerKey]);
 
   const up = token.change >= 0;
   const label = state === "live" ? `Live market refresh · ${updatedAt?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) ?? "syncing"}` : state === "unavailable" ? "Historical data is unavailable for this timeframe" : "Reconnecting to live chart data";
   const settingRows: [string, boolean, Dispatch<SetStateAction<boolean>>][] = [["Baseline", showBaseline, setShowBaseline], ["Gridlines", showGrid, setShowGrid], ["Log scale", logScale, setLogScale]];
+  const profileRows = profile.buckets.slice().reverse().map((bucket, reversedIndex) => {
+    const index = profile.buckets.length - reversedIndex - 1;
+    const totalWidth = profile.max ? (bucket.total / profile.max) * 100 : 0;
+    const upWidth = bucket.total ? (bucket.up / bucket.total) * totalWidth : 0;
+    const downWidth = totalWidth - upWidth;
+    const poc = profile.poc === index;
+    return <div className={"volume-profile-row " + (poc ? "poc" : "")} key={index} title={`${bucket.low.toPrecision(5)}–${bucket.high.toPrecision(5)} · ${bucket.total.toLocaleString(undefined, { maximumFractionDigits: 0 })} volume${poc ? " · Point of Control" : ""}`}><div className="volume-profile-bars" style={{ width: `${totalWidth}%` }}><i className="volume-down" style={{ width: `${downWidth}%` }} /><i className="volume-up" style={{ width: `${upWidth}%` }} /></div>{poc && <b>POC ${bucket.low.toPrecision(4)}</b>}</div>;
+  });
 
   return <section className="chart-panel terminal-chart-panel">
     <button className="insight-strip" type="button" onClick={() => setInsightOpen(value => !value)} aria-expanded={insightOpen} aria-controls="token-news-details"><span><b>TOKEN NEWS</b> Latest headlines and what&apos;s driving {token.symbol}</span><i>{insightOpen ? "−" : "+"}</i></button>
     {insightOpen && <div className="insight-detail" id="token-news-details"><TokenCommunityNews token={token} /></div>}
     <div className="chart-heading"><div><strong>Price action</strong><span>USD · {range} view · {chartType === "area" ? "Baseline area" : "Candlesticks"}</span></div><div className="chart-controls"><div className="chart-types" role="tablist" aria-label="Chart type"><button role="tab" aria-selected={chartType === "area"} className={chartType === "area" ? "selected" : ""} onClick={() => setChartType("area")}><LineChart size={13} /> Area</button><button role="tab" aria-selected={chartType === "candles"} className={chartType === "candles" ? "selected" : ""} onClick={() => setChartType("candles")}>Candles</button></div><div className="chart-ranges" role="tablist" aria-label="Chart timeframe">{ranges.map(item => <button key={item} role="tab" aria-selected={range === item} className={range === item ? "selected" : ""} onClick={() => setRange(item)}>{item}</button>)}</div><div className="chart-settings"><button type="button" aria-label="Chart settings" onClick={() => setSettingsOpen(value => !value)}><Settings2 size={14} /></button>{settingsOpen && <div className="chart-settings-menu">{settingRows.map(([label, checked, setChecked]) => <label key={label}><span>{label}</span><input type="checkbox" checked={checked} onChange={event => setChecked(event.target.checked)} /></label>)}</div>}</div></div></div>
-    <div className={"chart-wrap " + (fullscreen ? "chart-fullscreen" : "")}><button className="chart-expand" type="button" aria-label={fullscreen ? "Exit expanded chart" : "Expand chart"} onClick={() => setFullscreen(value => !value)}><Expand size={14} /><span>{fullscreen ? "Exit" : "Expand"}</span></button><div ref={host} className="chart-canvas" />{state === "loading" && <div className="chart-loader" aria-label="Loading chart"><i /><i /><i /></div>}{state === "unavailable" && <div className="chart-unavailable"><strong>No historical candles yet</strong><span>New or thinly traded tokens may not have {range} history. Try a shorter timeframe.</span><button onClick={() => setRange("24h")}>Show 24h</button></div>}</div>
-    <div className="chart-foot"><span><i className={state === "live" ? "" : "reconnecting"} /> {state === "live" ? "LIVE FEED" : state === "unavailable" ? "HISTORY LIMITED" : "RECONNECTING"}</span><span>{label}</span></div>
+    <div className="volume-profile-toolbar"><button type="button" className={"volume-profile-toggle " + (showVolumeProfile ? "selected" : "")} aria-pressed={showVolumeProfile} onClick={() => setShowVolumeProfile(value => !value)}><BarChart3 size={13} /> Volume Profile</button><span>28 price bins · up/down volume</span></div>
+    <div className={"chart-wrap " + (fullscreen ? "chart-fullscreen" : "")}><button className="chart-expand" type="button" aria-label={fullscreen ? "Exit expanded chart" : "Expand chart"} onClick={() => setFullscreen(value => !value)}><Expand size={14} /><span>{fullscreen ? "Exit" : "Expand"}</span></button><div ref={host} className="chart-canvas" />{showVolumeProfile && profile.max > 0 && <div className="volume-profile" aria-label="28-bin volume profile with Point of Control"><span className="volume-profile-title">VPVR</span>{profileRows}</div>}{state === "loading" && <div className="chart-loader" aria-label="Loading chart"><i /><i /><i /></div>}{state === "unavailable" && <div className="chart-unavailable"><strong>No historical candles yet</strong><span>New or thinly traded tokens may not have {range} history. Try a shorter timeframe.</span><button onClick={() => setRange("24h")}>Show 24h</button></div>}</div>
+    <div className="chart-foot"><span><i className={state === "live" ? "" : "reconnecting"} /> {state === "live" ? "LIVE QUOTE" : state === "unavailable" ? "HISTORY LIMITED" : "RECONNECTING"}</span><span>{state === "live" ? `Live $${currentPrice(token.price)} · ${label}` : label}</span></div>
     <div className="statistics-strip"><div className="statistics-heading"><strong>Statistics</strong><button type="button" onClick={() => setMetricsOpen(value => !value)}>{metricsOpen ? "Hide full metrics" : "Full metrics"}</button></div><div className="statistics-grid"><article><span>Market Cap</span><strong>{compact(token.marketCap)}</strong><small className={up ? "positive" : "negative"}>{up ? "+" : ""}{token.change.toFixed(2)}% 24h</small></article><article><span>24h Volume</span><strong>{compact(token.volume24h)}</strong><small>{token.liquidity ? `${compact(token.liquidity)} liquidity` : "Liquidity not reported"}</small></article><article><span>FDV</span><strong>{compact(token.fdv)}</strong><small>{token.fdv === undefined ? "Not reported" : "Provider reported"}</small></article><article className="performance-card"><span>Performance <select value={period} onChange={event => { const next = event.target.value as Period; setPeriod(next); setRange(next === "24h" ? "24h" : next === "7d" ? "7d" : next === "30d" ? "30d" : "All"); }} aria-label="Performance period">{periods.map(item => <option key={item}>{item}</option>)}</select></span><strong className={periodPerformance === null ? "" : periodPerformance >= 0 ? "positive" : "negative"}>{periodPerformance === null ? "—" : `${periodPerformance >= 0 ? "+" : ""}${periodPerformance.toFixed(2)}%`}</strong><small>{periodPerformance === null ? "History unavailable" : "From chart history"}</small></article></div>{metricsOpen && <div className="full-token-metrics"><span>Circulating supply <b>{token.circulatingSupply?.toLocaleString() ?? "Not reported"}</b></span><span>Total supply <b>{token.totalSupply?.toLocaleString() ?? "Not reported"}</b></span><span>Liquidity <b>{compact(token.liquidity)}</b></span><span>Holders <b>{token.holders?.toLocaleString() ?? "Not reported"}</b></span></div>}</div>
   </section>;
 }
