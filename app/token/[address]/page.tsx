@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Bell, Check, Copy, ExternalLink, Search, Share2, ShieldAlert, Wallet } from "lucide-react";
+import { ArrowLeft, Bell, Check, Copy, ExternalLink, Search, ShieldAlert, Wallet } from "lucide-react";
 import { useSolanaWallet } from "@/components/wallet-provider";
 import type { MarketToken } from "@/lib/market";
 import { fetchBirdeyeToken, readCachedBirdeyeToken } from "@/lib/birdeye";
@@ -17,6 +17,7 @@ import { setActiveToken } from "@/lib/active-token";
 import PriceChart from "./PriceChart";
 import { TokenSearchModal } from "./TokenSearchModal";
 import { PoolAudit } from "@/components/pool-audit";
+import { ShareAppButton } from "@/components/share-app-button";
 import { addExitOrder, exitOrdersChangedEvent, hasActiveExitLevels, readExitOrders, removeExitOrder, updateExitOrder, type ExitOrder, type ExitTarget, type ExitTargetId } from "@/lib/exit-orders";
 
 type TradeSide = "Buy" | "Sell";
@@ -261,7 +262,6 @@ export default function TokenPage() {
   const [loading, setLoading] = useState(true);
   const [riskUnavailable, setRiskUnavailable] = useState(false);
   const [copyLabel, setCopyLabel] = useState("Copy address");
-  const [shareLabel, setShareLabel] = useState("Share");
   const [quoteCurrency, setQuoteCurrency] = useState<"USD" | "SOL">("USD");
   const [solUsd, setSolUsd] = useState<number | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -313,7 +313,6 @@ export default function TokenPage() {
   const displayPrice = quoteCurrency === "SOL" && solUsd ? token.price / solUsd : token.price;
   const formattedPrice = displayPrice < .01 ? displayPrice.toPrecision(4) : displayPrice.toLocaleString("en-US", { maximumFractionDigits: 6 });
   const copy = async () => { await navigator.clipboard.writeText(token.address); setCopyLabel("Copied"); window.setTimeout(() => setCopyLabel("Copy address"), 1600); };
-  const share = async () => { try { await navigator.clipboard.writeText(window.location.href); setShareLabel("Link copied"); } catch { setShareLabel("Copy unavailable"); } window.setTimeout(() => setShareLabel("Share"), 1600); };
   const selectDetailTab = (tab: DetailTab) => {
     setDetailTab(tab);
     document.getElementById(tab.toLowerCase())?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -326,7 +325,7 @@ export default function TokenPage() {
         <div className="token-utilities">
           <button onClick={() => setSearchOpen(true)}><Search size={14} /> Search</button>
           <WatchlistButton address={token.address} />
-          <button onClick={() => void share()} title={shareLabel}><Share2 size={14} /><span>{shareLabel}</span></button>
+          <ShareAppButton className="share-app-button" title={`${token.symbol} on SolGain`} text={`Follow ${token.name} (${token.symbol}) with live Solana market data on SolGain.`} />
           <ThemeToggle />
           <button className="currency-toggle" onClick={() => setQuoteCurrency(value => value === "USD" ? "SOL" : "USD")}>{quoteCurrency}</button>
         </div>
