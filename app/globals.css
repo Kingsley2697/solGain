@@ -76,6 +76,8 @@ a { color: inherit; text-decoration: none; }
 .wallet-wrap .wallet-account-menu button:hover { color: #FFFFFF !important; background: #2A2E39 !important; }
 .install-app-button { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px; border: 1px solid #51446e; border-radius: 6px; background: rgba(167,139,250,.1); color: #ddd2ff; font-size: 11px; cursor: pointer; white-space: nowrap; }
 .install-app-button:hover { border-color: #9278ca; background: rgba(167,139,250,.18); }
+.share-app-button { height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--foreground); background: var(--surface); font-size: 10px; cursor: pointer; white-space: nowrap; }
+.share-app-button:hover { border-color: var(--accent); color: var(--accent); background: var(--surface-hover); }
 .wallet-error { position: absolute; top: 43px; right: 0; z-index: 4; width: max-content; max-width: 240px; padding: 8px 10px; color: #ffc2c2; background: #251719; border: 1px solid #51282c; border-radius: 5px; font-size: 11px; }
 .wallet-picker { position: absolute; top: 43px; right: 0; z-index: 4; min-width: 156px; padding: 4px; border: 1px solid #39333f; border-radius: 6px; background: #17171a; box-shadow: 0 12px 30px rgba(0,0,0,.35); }
 .wallet-picker button { width: 100%; padding: 9px 10px; border: 0; border-radius: 4px; color: #e8ddff; background: transparent; text-align: left; font-size: 12px; cursor: pointer; }
@@ -217,6 +219,8 @@ a { color: inherit; text-decoration: none; }
   .topbar { height: 60px; padding: 0 18px; gap: 0; }
   .primary-nav, .network-status, .icon-button { display: none; }
   .topbar-actions { gap: 0; }
+  .topbar-actions .share-app-button { width: 34px; padding: 0; }
+  .topbar-actions .share-app-button span { display: none; }
   .wallet-button { height: 34px; font-size: 10px; padding: 0 9px; }
   .market-main { width: auto; padding: 36px 16px calc(6rem + env(safe-area-inset-bottom)); }
   .market-heading { display: grid; align-items: start; gap: 20px; margin-bottom: 22px; }
@@ -313,7 +317,7 @@ a { color: inherit; text-decoration: none; }
 .token-hero { grid-template-columns: minmax(215px, 1.45fr) minmax(140px, .8fr) auto 1.15fr; }
 .terminal-chart-panel { overflow: visible; }
 .insight-strip { width: 100%; min-height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border: 0; border-bottom: 1px solid #1b3022; color: #d4fbe0; background: linear-gradient(90deg, rgba(20, 241, 149, .11), rgba(153, 69, 255, .08)); text-align: left; font-size: 10px; cursor: pointer; }
-.insight-strip b { margin-right: 7px; color: #14f195; font-size: 7px; letter-spacing: .55px; }
+.insight-strip b { margin-right: 7px; color: #052e16; font-size: 7px; font-weight: 700; letter-spacing: .55px; }
 .insight-strip i { color: #89eeb1; font-size: 18px; font-style: normal; }
 .insight-detail { padding: 0; border-bottom: 1px solid #1b3022; background: rgba(10, 26, 16, .65); }
 .chart-controls { flex-wrap: wrap; justify-content: flex-end; }
@@ -500,7 +504,7 @@ a { color: inherit; text-decoration: none; }
 .arm-exit-orders { height: 31px; border: 1px solid #27844d; border-radius: 4px; color: #d3ffe1; background: rgba(20, 241, 149, .12); font-size: 8px; font-weight: 700; cursor: pointer; }.arm-exit-orders:hover { background: rgba(20, 241, 149, .2); }
 .active-exit-orders { display: grid; gap: 6px; padding: 9px; border-top: 1px solid #23432e; }.active-exit-orders > strong { color: #b9e9c7; font-size: 8px; }.active-exit-order { display: grid; grid-template-columns: 1fr auto; gap: 6px; padding: 7px; border: 1px solid #264531; border-radius: 4px; background: rgba(0, 0, 0, .12); }.active-exit-order > div:first-child { display: grid; gap: 3px; }.active-exit-order b { color: #d9fbe3; font-size: 8px; }.active-exit-order small { color: #718d79; font-size: 7px; }.active-exit-order > button { align-self: start; border: 0; color: #ff9ca6; background: transparent; font-size: 7px; cursor: pointer; }.active-exit-levels { grid-column: 1 / -1; display: grid; gap: 3px; }.active-exit-levels span { font-size: 7px; }.active-exit-levels .sl { color: #ff9ca6; }.active-exit-levels .tp { color: #80e5a1; }
 .volume-profile-toolbar { min-height: 32px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 13px; border-bottom: 1px solid #242329; color: #777680; font-size: 7px; }.volume-profile-toggle { display: inline-flex; align-items: center; gap: 4px; height: 23px; padding: 0 7px; border: 1px solid #34303b; border-radius: 4px; color: #aaa8b1; background: #17161a; font-size: 8px; cursor: pointer; }.volume-profile-toggle.selected { border-color: #14f195; color: #bfffd5; background: rgba(20, 241, 149, .1); }
-.volume-profile { position: absolute; z-index: 4; top: 34px; right: 54px; bottom: 28px; width: min(24%, 170px); display: flex; flex-direction: column; pointer-events: none; }.volume-profile-title { position: absolute; z-index: 1; top: -22px; right: 0; color: #90b79c; font-size: 7px; letter-spacing: .6px; }.volume-profile-row { position: relative; flex: 1; display: flex; justify-content: flex-end; align-items: center; min-height: 1px; }.volume-profile-bars { height: 72%; display: flex; justify-content: flex-end; min-width: 1px; opacity: .68; }.volume-profile-bars i { display: block; height: 100%; }.volume-down { background: rgba(255, 100, 114, .7); }.volume-up { background: rgba(20, 241, 149, .76); }.volume-profile-row.poc::after { content: ""; position: absolute; right: 0; left: -14px; height: 1px; background: #f6c453; box-shadow: 0 0 7px rgba(246, 196, 83, .8); }.volume-profile-row.poc b { position: absolute; right: 0; z-index: 1; padding: 1px 3px; color: #fff0bd; background: rgba(64, 49, 11, .92); font-size: 6px; font-weight: 600; white-space: nowrap; }
+.volume-profile { position: absolute; z-index: 4; top: 0; right: 54px; bottom: 0; width: min(24%, 170px); overflow: hidden; pointer-events: none; }.volume-profile-title { position: absolute; z-index: 1; top: 8px; right: 0; color: #90b79c; font-size: 7px; letter-spacing: .6px; }.volume-profile-row { position: absolute; right: 0; left: 0; display: flex; justify-content: flex-end; align-items: center; min-height: 1px; }.volume-profile-bars { height: 72%; display: flex; justify-content: flex-end; min-width: 1px; opacity: .68; }.volume-profile-bars i { display: block; height: 100%; }.volume-down { background: rgba(255, 100, 114, .7); }.volume-up { background: rgba(20, 241, 149, .76); }.volume-profile-row.poc::after { content: ""; position: absolute; right: 0; left: -14px; height: 1px; background: #f6c453; box-shadow: 0 0 7px rgba(246, 196, 83, .8); }.volume-profile-row.poc b { position: absolute; right: 0; z-index: 1; padding: 1px 3px; color: #fff0bd; background: rgba(64, 49, 11, .92); font-size: 6px; font-weight: 600; white-space: nowrap; }
 @media (max-width: 520px) { .exit-level { grid-template-columns: 1fr 1fr; }.exit-level strong { grid-column: 1 / -1; }.volume-profile { right: 44px; width: 34%; }.volume-profile-toolbar span { display: none; } }
 .pool-audit { display: grid; gap: 7px; margin: 11px 12px; padding: 10px; border: 1px solid #254638; border-radius: 5px; background: rgba(20, 241, 149, .045); }
 .pool-audit > div, .pool-audit > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -2518,7 +2522,6 @@ button:disabled {
   background: linear-gradient(90deg, rgba(8, 127, 112, .08), rgba(153, 69, 255, .05));
 }
 
-:root[data-theme="light"] .insight-strip b,
 :root[data-theme="light"] .insight-strip i,
 :root[data-theme="light"] .market-detail,
 :root[data-theme="light"] .trade-success,
@@ -2551,3 +2554,7 @@ button:disabled {
   color: var(--foreground);
   background: var(--background);
 }
+
+.share-app-button { height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--foreground); background: var(--surface); font-size: 10px; cursor: pointer; white-space: nowrap; }
+.share-app-button:hover { border-color: var(--accent); color: var(--accent); background: var(--surface-hover); }
+@media (max-width: 767px) { .topbar-actions .share-app-button { width: 34px; padding: 0; }.topbar-actions .share-app-button span { display: none; } }

@@ -1,6 +1,6 @@
 "use client";
 
-import { AreaSeries, BaselineSeries, CandlestickSeries, ColorType, createChart, type UTCTimestamp } from "lightweight-charts";
+import { AreaSeries, BaselineSeries, CandlestickSeries, ColorType, createChart, type IPriceLine, type UTCTimestamp } from "lightweight-charts";
 import { BarChart3, Expand, LineChart, Settings2 } from "lucide-react";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { MarketToken } from "@/lib/market";
@@ -50,6 +50,7 @@ function currentPrice(value: number) {
 export default function PriceChart({ address, token, expandActivity = false, exitOrders = [] }: { address: string; token: MarketToken; expandActivity?: boolean; exitOrders?: ExitOrder[] }) {
   const { theme } = useTheme();
   const host = useRef<HTMLDivElement>(null);
+  const livePriceLineRef = useRef<IPriceLine | null>(null);
   const [range, setRange] = useState<Range>("24h");
   const [chartType, setChartType] = useState<ChartType>("area");
   const [state, setState] = useState<ChartState>("loading");
@@ -65,6 +66,7 @@ export default function PriceChart({ address, token, expandActivity = false, exi
   const [periodPerformance, setPeriodPerformance] = useState<number | null>(null);
   const [showVolumeProfile, setShowVolumeProfile] = useState(false);
   const [profile, setProfile] = useState<{ buckets: VolumeBucket[]; poc: number; max: number }>({ buckets: [], poc: -1, max: 0 });
+  const [profilePositions, setProfilePositions] = useState<({ top: number; height: number } | null)[]>([]);
   const exitMarkerKey = exitOrders.map(order => `${order.id}:${order.stopLoss.price}:${order.stopLoss.triggered ? 1 : 0}:${order.targets.map(target => `${target.id}:${target.price}:${target.triggered ? 1 : 0}`).join(",")}`).join("|");
 
   useEffect(() => {
@@ -98,7 +100,29 @@ export default function PriceChart({ address, token, expandActivity = false, exi
     });
     const candleSeries = chartType === "candles" ? chart.addSeries(CandlestickSeries, { upColor: positive, downColor: negative, borderVisible: false, wickUpColor: positive, wickDownColor: negative }) : null;
     const priceSeries = chartType === "area" ? (showBaseline ? chart.addSeries(BaselineSeries, { baseValue: { type: "price", price: token.price || 1 }, topLineColor: positive, topFillColor1: "rgba(8,153,129,.28)", topFillColor2: "rgba(8,153,129,.02)", bottomLineColor: negative, bottomFillColor1: "rgba(242,54,69,.02)", bottomFillColor2: "rgba(242,54,69,.25)", lineWidth: 2, priceLineVisible: false }) : chart.addSeries(AreaSeries, { lineColor: token.change >= 0 ? positive : negative, topColor: token.change >= 0 ? "rgba(8,153,129,.25)" : "rgba(242,54,69,.25)", bottomColor: "rgba(19,23,34,0)", lineWidth: 2, priceLineVisible: false })) : null;
+    const activeSeries = candleSeries ?? priceSeries;
     let active = true; let hasData = false; let retryTimer: number | undefined; let abort: AbortController | undefined;
+    let activeProfile = volumeProfile([]);
+    let profileFrame: number | undefined;
+    const updateProfilePositions = () => {
+      if (!active || !activeSeries) return;
+      if (profileFrame !== undefined) window.cancelAnimationFrame(profileFrame);
+      profileFrame = window.requestAnimationFrame(() => {
+        profileFrame = undefined;
+        setProfilePositions(activeProfile.buckets.map(bucket => {
+          const low = activeSeries.priceToCoordinate(bucket.low);
+          const high = activeSeries.priceToCoordinate(bucket.high);
+          if (low === null || high === null) return null;
+          return { top: Math.min(low, high), height: Math.max(1, Math.abs(high - low)) };
+        }));
+      });
+    };
+    const timeScale = chart.timeScale();
+    timeScale.subscribeVisibleLogicalRangeChange(updateProfilePositions);
+    timeScale.subscribeSizeChange(updateProfilePositions);
+    element.addEventListener("wheel", updateProfilePositions);
+    element.addEventListener("pointerup", updateProfilePositions);
+    element.addEventListener("touchend", updateProfilePositions);
     const load = async () => {
       abort?.abort(); abort = new AbortController(); if (!hasData) setState("loading");
       try {
@@ -106,14 +130,19 @@ export default function PriceChart({ address, token, expandActivity = false, exi
         if (!response.ok) throw new Error("Chart request failed");
         const payload = await response.json() as { data?: { items?: OhlcvItem[] } }; const candles = readCandles(payload.data?.items ?? []);
         if (!candles.length) throw new Error("No chart data"); if (!active) return;
-        setProfile(volumeProfile(candles));
+        activeProfile = volumeProfile(candles);
+        setProfile(activeProfile);
         candleSeries?.setData(candles);
         if (priceSeries) { const baseline = candles[0]?.close ?? token.price; if (showBaseline && "applyOptions" in priceSeries) priceSeries.applyOptions({ baseValue: { type: "price", price: baseline } }); priceSeries.setData(candles.map(item => ({ time: item.time, value: item.close }))); }
+        updateProfilePositions();
         // OHLCV points are historical candle closes (15 minutes on the default
         // view), while the headline is the current token quote. Put that same
         // current quote on the chart so the two displays never imply different
         // live prices, without fabricating a candle that has not closed yet.
-        (candleSeries ?? priceSeries)?.createPriceLine({ price: token.price, color: themeColor("--accent", "#14f195"), lineWidth: 1, title: "LIVE" });
+        if (activeSeries) {
+          if (livePriceLineRef.current) livePriceLineRef.current.applyOptions({ price: token.price });
+          else livePriceLineRef.current = activeSeries.createPriceLine({ price: token.price, color: themeColor("--accent", "#14f195"), lineWidth: 1, title: "LIVE" });
+        }
         exitOrders.forEach(order => {
           if (!order.stopLoss.triggered) (candleSeries ?? priceSeries)?.createPriceLine({ price: order.stopLoss.price, color: negative, lineWidth: 2, lineStyle: 2, title: "SL" });
           order.targets.filter(target => !target.triggered).forEach(target => (candleSeries ?? priceSeries)?.createPriceLine({ price: target.price, color: positive, lineWidth: 2, lineStyle: 2, title: target.id.toUpperCase() }));
@@ -127,8 +156,8 @@ export default function PriceChart({ address, token, expandActivity = false, exi
       finally { if (active) retryTimer = window.setTimeout(() => void load(), hasData ? 5_000 : 20_000); }
     };
     void load();
-    const observer = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width; const height = entries[0]?.contentRect.height; if (width && height) chart.applyOptions({ width, height }); }); observer.observe(element);
-    return () => { active = false; abort?.abort(); if (retryTimer) window.clearTimeout(retryTimer); observer.disconnect(); chart.remove(); };
+    const observer = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width; const height = entries[0]?.contentRect.height; if (width && height) { chart.applyOptions({ width, height }); updateProfilePositions(); } }); observer.observe(element);
+    return () => { active = false; abort?.abort(); if (retryTimer) window.clearTimeout(retryTimer); if (profileFrame !== undefined) window.cancelAnimationFrame(profileFrame); observer.disconnect(); timeScale.unsubscribeVisibleLogicalRangeChange(updateProfilePositions); timeScale.unsubscribeSizeChange(updateProfilePositions); element.removeEventListener("wheel", updateProfilePositions); element.removeEventListener("pointerup", updateProfilePositions); element.removeEventListener("touchend", updateProfilePositions); if (livePriceLineRef.current && activeSeries) activeSeries.removePriceLine(livePriceLineRef.current); livePriceLineRef.current = null; chart.remove(); };
   }, [address, chartType, range, showBaseline, showGrid, logScale, theme, token.change, token.price, period, exitMarkerKey]);
 
   const up = token.change >= 0;
@@ -136,15 +165,17 @@ export default function PriceChart({ address, token, expandActivity = false, exi
   const settingRows: [string, boolean, Dispatch<SetStateAction<boolean>>][] = [["Baseline", showBaseline, setShowBaseline], ["Gridlines", showGrid, setShowGrid], ["Log scale", logScale, setLogScale]];
   const profileRows = profile.buckets.slice().reverse().map((bucket, reversedIndex) => {
     const index = profile.buckets.length - reversedIndex - 1;
+    const position = profilePositions[index];
+    if (!position) return null;
     const totalWidth = profile.max ? (bucket.total / profile.max) * 100 : 0;
     const upWidth = bucket.total ? (bucket.up / bucket.total) * totalWidth : 0;
     const downWidth = totalWidth - upWidth;
     const poc = profile.poc === index;
-    return <div className={"volume-profile-row " + (poc ? "poc" : "")} key={index} title={`${bucket.low.toPrecision(5)}–${bucket.high.toPrecision(5)} · ${bucket.total.toLocaleString(undefined, { maximumFractionDigits: 0 })} volume${poc ? " · Point of Control" : ""}`}><div className="volume-profile-bars" style={{ width: `${totalWidth}%` }}><i className="volume-down" style={{ width: `${downWidth}%` }} /><i className="volume-up" style={{ width: `${upWidth}%` }} /></div>{poc && <b>POC ${bucket.low.toPrecision(4)}</b>}</div>;
+    return <div className={"volume-profile-row " + (poc ? "poc" : "")} key={index} style={{ top: position.top, height: position.height }} title={`${bucket.low.toPrecision(5)}–${bucket.high.toPrecision(5)} · ${bucket.total.toLocaleString(undefined, { maximumFractionDigits: 0 })} volume${poc ? " · Point of Control" : ""}`}><div className="volume-profile-bars" style={{ width: `${totalWidth}%` }}><i className="volume-down" style={{ width: `${downWidth}%` }} /><i className="volume-up" style={{ width: `${upWidth}%` }} /></div>{poc && <b>POC ${bucket.low.toPrecision(4)}</b>}</div>;
   });
 
   return <section className="chart-panel terminal-chart-panel">
-    <button className="insight-strip" type="button" onClick={() => setInsightOpen(value => !value)} aria-expanded={insightOpen} aria-controls="token-news-details"><span><b>TOKEN NEWS</b> Latest headlines and what&apos;s driving {token.symbol}</span><i>{insightOpen ? "−" : "+"}</i></button>
+    <button className="insight-strip" type="button" onClick={() => setInsightOpen(value => !value)} aria-expanded={insightOpen} aria-controls="token-news-details"><span><b className="insight-badge">TOKEN NEWS</b> Latest headlines and what&apos;s driving {token.symbol}</span><i>{insightOpen ? "−" : "+"}</i></button>
     {insightOpen && <div className="insight-detail" id="token-news-details"><TokenCommunityNews token={token} /></div>}
     <div className="chart-heading"><div><strong>Price action</strong><span>USD · {range} view · {chartType === "area" ? "Baseline area" : "Candlesticks"}</span></div><div className="chart-controls"><div className="chart-types" role="tablist" aria-label="Chart type"><button role="tab" aria-selected={chartType === "area"} className={chartType === "area" ? "selected" : ""} onClick={() => setChartType("area")}><LineChart size={13} /> Area</button><button role="tab" aria-selected={chartType === "candles"} className={chartType === "candles" ? "selected" : ""} onClick={() => setChartType("candles")}>Candles</button></div><div className="chart-ranges" role="tablist" aria-label="Chart timeframe">{ranges.map(item => <button key={item} role="tab" aria-selected={range === item} className={range === item ? "selected" : ""} onClick={() => setRange(item)}>{item}</button>)}</div><div className="chart-settings"><button type="button" aria-label="Chart settings" onClick={() => setSettingsOpen(value => !value)}><Settings2 size={14} /></button>{settingsOpen && <div className="chart-settings-menu">{settingRows.map(([label, checked, setChecked]) => <label key={label}><span>{label}</span><input type="checkbox" checked={checked} onChange={event => setChecked(event.target.checked)} /></label>)}</div>}</div></div></div>
     <div className="volume-profile-toolbar"><button type="button" className={"volume-profile-toggle " + (showVolumeProfile ? "selected" : "")} aria-pressed={showVolumeProfile} onClick={() => setShowVolumeProfile(value => !value)}><BarChart3 size={13} /> Volume Profile</button><span>28 price bins · up/down volume</span></div>
