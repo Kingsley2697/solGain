@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import { ExternalLink, Newspaper } from "lucide-react";
 
 type Article = { id: string; title: string; url: string; image: string | null; source_name: string; posted_at: number; related_coin_ids: string[] };
@@ -28,6 +29,6 @@ export function LiveCryptoNews() {
   return <section className="live-news" aria-label="Live Crypto News">
     <div className="live-news-heading"><strong><Newspaper size={15} /> Live Crypto News</strong><span>Data by CoinGecko</span></div>
     <div className="news-filters" role="tablist" aria-label="News filter"><button className={filter === "all" ? "selected" : ""} onClick={() => setFilter("all")} role="tab" aria-selected={filter === "all"}>All Crypto</button><button className={filter === "solana" ? "selected" : ""} onClick={() => setFilter("solana")} role="tab" aria-selected={filter === "solana"}>Solana</button></div>
-    {loading && !articles.length ? <p className="news-state">Loading market headlines…</p> : articles.length ? <div className="news-list">{articles.map(article => <a key={article.id} href={article.url} target="_blank" rel="noreferrer" className="news-item"><span className="news-image">{article.image ? <img src={article.image} alt="" /> : <Newspaper size={16} />}</span><span className="news-copy"><strong>{article.title}</strong><small><b>{article.source_name}</b> · {relativeTime(article.posted_at)}</small></span><ExternalLink size={13} /></a>)}</div> : <p className="news-state">No {filter === "solana" ? "Solana " : ""}headlines are available right now.</p>}
+    {loading && !articles.length ? <p className="news-state">Loading market headlines…</p> : articles.length ? <div className="news-list">{articles.map(article => <a key={article.id} href={article.url} target="_blank" rel="noreferrer" className="news-item"><span className="news-image">{article.image ? <Image src={article.image} alt="" width={30} height={30} unoptimized /> : <Newspaper size={16} />}</span><span className="news-copy"><strong>{article.title}</strong><small><b>{article.source_name}</b> · {relativeTime(article.posted_at)}</small></span><ExternalLink size={13} /></a>)}</div> : <p className="news-state">No {filter === "solana" ? "Solana " : ""}headlines are available right now.</p>}
   </section>;
 }

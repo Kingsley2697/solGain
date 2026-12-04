@@ -17,6 +17,7 @@ type ChartState = "loading" | "live" | "reconnecting" | "unavailable";
 type OhlcvItem = { unixTime?: number; time?: number; o?: number; h?: number; l?: number; c?: number; v?: number };
 type Candle = { time: UTCTimestamp; open: number; high: number; low: number; close: number; volume: number };
 type VolumeBucket = { low: number; high: number; up: number; down: number; total: number };
+const noExitOrders: ExitOrder[] = [];
 
 function readCandles(items: OhlcvItem[]): Candle[] {
   return items.map(item => ({ time: Number(item.unixTime ?? item.time) as UTCTimestamp, open: Number(item.o), high: Number(item.h), low: Number(item.l), close: Number(item.c), volume: Number(item.v) })).filter(item => Number.isFinite(item.time) && item.time > 0 && [item.open, item.high, item.low, item.close].every(value => Number.isFinite(value) && value > 0));
@@ -43,14 +44,26 @@ function compact(value?: number) {
   return value === undefined || !Number.isFinite(value) ? "Not reported" : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 }).format(value);
 }
 
-function currentPrice(value: number) {
-  return value < .01 ? value.toPrecision(4) : value.toLocaleString("en-US", { maximumFractionDigits: 6 });
+function pricePrecision(price: number) {
+  if (price < 0.0001) return { precision: 8, minMove: 0.00000001 };
+  if (price < 0.01) return { precision: 6, minMove: 0.000001 };
+  if (price < 1) return { precision: 4, minMove: 0.0001 };
+  return { precision: 2, minMove: 0.01 };
 }
 
-export default function PriceChart({ address, token, expandActivity = false, exitOrders = [] }: { address: string; token: MarketToken; expandActivity?: boolean; exitOrders?: ExitOrder[] }) {
+function formatPrice(value: number, precision: number) {
+  return value.toLocaleString("en-US", { maximumFractionDigits: precision });
+}
+
+function currentPrice(value: number) {
+  return formatPrice(value, pricePrecision(value).precision);
+}
+
+export default function PriceChart({ address, token, expandActivity = false, exitOrders = noExitOrders }: { address: string; token: MarketToken; expandActivity?: boolean; exitOrders?: ExitOrder[] }) {
   const { theme } = useTheme();
   const host = useRef<HTMLDivElement>(null);
   const livePriceLineRef = useRef<IPriceLine | null>(null);
+  const updateProfilePositionsRef = useRef<(() => void) | null>(null);
   const [range, setRange] = useState<Range>("24h");
   const [chartType, setChartType] = useState<ChartType>("area");
   const [state, setState] = useState<ChartState>("loading");
@@ -67,11 +80,13 @@ export default function PriceChart({ address, token, expandActivity = false, exi
   const [showVolumeProfile, setShowVolumeProfile] = useState(false);
   const [profile, setProfile] = useState<{ buckets: VolumeBucket[]; poc: number; max: number }>({ buckets: [], poc: -1, max: 0 });
   const [profilePositions, setProfilePositions] = useState<({ top: number; height: number } | null)[]>([]);
-  const exitMarkerKey = exitOrders.map(order => `${order.id}:${order.stopLoss.price}:${order.stopLoss.triggered ? 1 : 0}:${order.targets.map(target => `${target.id}:${target.price}:${target.triggered ? 1 : 0}`).join(",")}`).join("|");
-
   useEffect(() => {
     if (expandActivity) setInsightOpen(true);
   }, [expandActivity]);
+
+  useEffect(() => {
+    if (showVolumeProfile) updateProfilePositionsRef.current?.();
+  }, [showVolumeProfile]);
 
   useEffect(() => {
     if (!host.current) return;
@@ -86,10 +101,12 @@ export default function PriceChart({ address, token, expandActivity = false, exi
     const positive = themeColor("--positive", "#089981");
     const negative = themeColor("--negative", "#F23645");
     const grid = themeColor("--chart-grid", "rgba(240, 243, 250, .06)");
+    const { precision, minMove } = pricePrecision(token.price);
     const chart = createChart(element, {
       width: element.clientWidth,
       height: element.clientHeight || 338,
       layout: { background: { type: ColorType.Solid, color: background }, textColor: muted, fontFamily: monoFont },
+      localization: { priceFormatter: (price: number) => formatPrice(price, precision) },
       grid: { vertLines: { color: showGrid ? grid : "transparent" }, horzLines: { color: showGrid ? grid : "transparent" } },
       rightPriceScale: { borderColor: border, mode: logScale ? 1 : 0 },
       timeScale: { borderColor: border, timeVisible: true, secondsVisible: false },
@@ -100,6 +117,8 @@ export default function PriceChart({ address, token, expandActivity = false, exi
     });
     const candleSeries = chartType === "candles" ? chart.addSeries(CandlestickSeries, { upColor: positive, downColor: negative, borderVisible: false, wickUpColor: positive, wickDownColor: negative }) : null;
     const priceSeries = chartType === "area" ? (showBaseline ? chart.addSeries(BaselineSeries, { baseValue: { type: "price", price: token.price || 1 }, topLineColor: positive, topFillColor1: "rgba(8,153,129,.28)", topFillColor2: "rgba(8,153,129,.02)", bottomLineColor: negative, bottomFillColor1: "rgba(242,54,69,.02)", bottomFillColor2: "rgba(242,54,69,.25)", lineWidth: 2, priceLineVisible: false }) : chart.addSeries(AreaSeries, { lineColor: token.change >= 0 ? positive : negative, topColor: token.change >= 0 ? "rgba(8,153,129,.25)" : "rgba(242,54,69,.25)", bottomColor: "rgba(19,23,34,0)", lineWidth: 2, priceLineVisible: false })) : null;
+    candleSeries?.applyOptions({ priceFormat: { type: "price", precision, minMove } });
+    priceSeries?.applyOptions({ priceFormat: { type: "price", precision, minMove } });
     const activeSeries = candleSeries ?? priceSeries;
     let active = true; let hasData = false; let retryTimer: number | undefined; let abort: AbortController | undefined;
     let activeProfile = volumeProfile([]);
@@ -117,6 +136,7 @@ export default function PriceChart({ address, token, expandActivity = false, exi
         }));
       });
     };
+    updateProfilePositionsRef.current = updateProfilePositions;
     const timeScale = chart.timeScale();
     timeScale.subscribeVisibleLogicalRangeChange(updateProfilePositions);
     timeScale.subscribeSizeChange(updateProfilePositions);
@@ -157,8 +177,8 @@ export default function PriceChart({ address, token, expandActivity = false, exi
     };
     void load();
     const observer = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width; const height = entries[0]?.contentRect.height; if (width && height) { chart.applyOptions({ width, height }); updateProfilePositions(); } }); observer.observe(element);
-    return () => { active = false; abort?.abort(); if (retryTimer) window.clearTimeout(retryTimer); if (profileFrame !== undefined) window.cancelAnimationFrame(profileFrame); observer.disconnect(); timeScale.unsubscribeVisibleLogicalRangeChange(updateProfilePositions); timeScale.unsubscribeSizeChange(updateProfilePositions); element.removeEventListener("wheel", updateProfilePositions); element.removeEventListener("pointerup", updateProfilePositions); element.removeEventListener("touchend", updateProfilePositions); if (livePriceLineRef.current && activeSeries) activeSeries.removePriceLine(livePriceLineRef.current); livePriceLineRef.current = null; chart.remove(); };
-  }, [address, chartType, range, showBaseline, showGrid, logScale, theme, token.change, token.price, period, exitMarkerKey]);
+    return () => { active = false; abort?.abort(); if (retryTimer) window.clearTimeout(retryTimer); if (profileFrame !== undefined) window.cancelAnimationFrame(profileFrame); if (updateProfilePositionsRef.current === updateProfilePositions) updateProfilePositionsRef.current = null; observer.disconnect(); timeScale.unsubscribeVisibleLogicalRangeChange(updateProfilePositions); timeScale.unsubscribeSizeChange(updateProfilePositions); element.removeEventListener("wheel", updateProfilePositions); element.removeEventListener("pointerup", updateProfilePositions); element.removeEventListener("touchend", updateProfilePositions); if (livePriceLineRef.current && activeSeries) activeSeries.removePriceLine(livePriceLineRef.current); livePriceLineRef.current = null; chart.remove(); };
+  }, [address, chartType, range, showBaseline, showGrid, logScale, theme, token.change, token.price, period, exitOrders]);
 
   const up = token.change >= 0;
   const label = state === "live" ? `Live market refresh · ${updatedAt?.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) ?? "syncing"}` : state === "unavailable" ? "Historical data is unavailable for this timeframe" : "Reconnecting to live chart data";

@@ -35,16 +35,16 @@ export async function getJupiterQuote(inputMint: string, outputMint: string, amo
   return payload as unknown as JupiterQuote;
 }
 
-export async function getJupiterSwapOrder(inputMint: string, outputMint: string, amount: string, slippageBps: number, taker: string) {
+export async function getJupiterSwapOrder(inputMint: string, outputMint: string, amount: string, slippageBps: number, taker: string, signal?: AbortSignal) {
   const params = new URLSearchParams({ inputMint, outputMint, amount, slippageBps: String(slippageBps), taker });
-  const payload = await requestJson(`/api/jupiter/order?${params}`);
+  const payload = await requestJson(`/api/jupiter/order?${params}`, { signal });
   if (!payload.transaction || !payload.requestId) throw new Error(typeof payload.errorMessage === "string" ? payload.errorMessage : "Jupiter could not build this swap.");
   return payload as unknown as JupiterQuote;
 }
 
-export async function simulateJupiterSwap(quote: JupiterQuote): Promise<SwapSimulation> {
+export async function simulateJupiterSwap(quote: JupiterQuote, signal?: AbortSignal): Promise<SwapSimulation> {
   if (!quote.transaction) throw new Error("An executable Jupiter order is required to simulate a swap.");
-  return requestJson("/api/jupiter/simulate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transaction: quote.transaction }) }) as Promise<SwapSimulation>;
+  return requestJson("/api/jupiter/simulate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transaction: quote.transaction }), signal }) as Promise<SwapSimulation>;
 }
 
 function bytesToBase64(bytes: Uint8Array) {

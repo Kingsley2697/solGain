@@ -22,6 +22,7 @@ import { addExitOrder, exitOrdersChangedEvent, hasActiveExitLevels, readExitOrde
 
 type TradeSide = "Buy" | "Sell";
 type TradingMode = "instant" | "strategy";
+type SimulationStatus = "checking" | "ready" | "unavailable";
 const detailTabs = ["Overview", "Markets", "Activity", "Info"] as const;
 type DetailTab = (typeof detailTabs)[number];
 type TokenRisk = { score: number; liquidityLocked: boolean; liquidityLockedPct: number; mintAuthorityDisabled: boolean; freezeAuthorityDisabled: boolean; topHolderPct: number; topTenPct: number; decimals?: number; holders: { address: string; amount: number; percentage: number }[] };
@@ -62,6 +63,7 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, onExitOrdersChange }
   const [quote, setQuote] = useState<JupiterQuote | null>(null);
   const [swapOrder, setSwapOrder] = useState<JupiterQuote | null>(null);
   const [simulation, setSimulation] = useState<SwapSimulation | null>(null);
+  const [simulationStatus, setSimulationStatus] = useState<SimulationStatus | null>(null);
   const [acknowledged, setAcknowledledged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [quoting, setQuoting] = useState(false);
@@ -104,6 +106,7 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, onExitOrdersChange }
   const outputAmount = quote ? Number(quote.outAmount) / 10 ** outputDecimals : null;
   const inputAmountExact = quote ? formatTokenAmount(quote.inAmount, inputDecimals) : null;
   const outputAmountExact = quote ? formatTokenAmount(quote.outAmount, outputDecimals) : null;
+  const feeMint = quote?.feeMint ?? quote?.platformFee?.feeMint;
   const minimumOutput = quote ? formatTokenAmount(minimumAmount(quote.outAmount, slippage), outputDecimals) : null;
   const priceImpact = Number(quote?.priceImpactPct ?? 0);
   const priceImpactPercent = priceImpact * 100;
@@ -128,6 +131,7 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, onExitOrdersChange }
     if (!Number.isFinite(value) || value <= 0) return setMessage("Enter an amount greater than zero.");
     if (side === "Sell" && risk?.decimals === undefined) return setMessage("Token metadata is still loading.");
     setSwapOrder(null); setSimulation(null); setAcknowledledged(false);
+    setSimulationStatus(null);
     setQuoting(true);
     try {
       const fresh = await getJupiterQuote(side === "Buy" ? SOL_MINT : token.address, side === "Buy" ? token.address : SOL_MINT, String(Math.round(value * 10 ** inputDecimals)), slippage);
@@ -156,6 +160,61 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, onExitOrdersChange }
     const timer = window.setTimeout(() => void requestQuote(), 12_000);
     return () => window.clearTimeout(timer);
   }, [publicKey, quote, requestQuote]);
+
+  useEffect(() => {
+    if (!quote || !publicKey) {
+      setSimulation(null);
+      setSimulationStatus(null);
+      setSwapOrder(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let timeout: number | undefined;
+    setSimulation(null);
+    setSimulationStatus("checking");
+    setSwapOrder(null);
+
+    const debounce = window.setTimeout(() => {
+      timeout = window.setTimeout(() => {
+        controller.abort();
+        setSimulation({ ok: false, error: "Simulation request timed out.", unitsConsumed: null, logs: [] });
+        setSimulationStatus("unavailable");
+      }, 4_000);
+
+      void (async () => {
+        try {
+          const order = await getJupiterSwapOrder(quote.inputMint, quote.outputMint, quote.inAmount, slippage, publicKey, controller.signal);
+          const result = await simulateJupiterSwap(order, controller.signal);
+          if (controller.signal.aborted) return;
+          setSimulation(result);
+          if (result.ok) {
+            setSwapOrder(order);
+            setSimulationStatus("ready");
+          } else {
+            setSimulationStatus("unavailable");
+          }
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          setSimulation({
+            ok: false,
+            error: error instanceof Error ? error.message : "The swap could not be simulated.",
+            unitsConsumed: null,
+            logs: [],
+          });
+          setSimulationStatus("unavailable");
+        } finally {
+          if (timeout !== undefined) window.clearTimeout(timeout);
+        }
+      })();
+    }, 1_500);
+
+    return () => {
+      window.clearTimeout(debounce);
+      if (timeout !== undefined) window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [publicKey, quote, slippage]);
 
   const updateTargetDraft = (id: ExitTargetId, update: Partial<TargetDraft>) => setTargetDrafts(current => current.map(target => target.id === id ? { ...target, ...update } : target));
   const setTargetPercent = (id: ExitTargetId, value: string) => {
@@ -198,6 +257,7 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, onExitOrdersChange }
   }, [exitOrders, publicKey, token.price, token.symbol]);
 
   const prepareSwap = async () => {
+    if (publicKey) { void requestQuote(); return; }
     if (!publicKey) { try { await connect(); } catch (error) { setMessage(error instanceof Error ? error.message : "Connect a wallet to trade."); } return; }
     const value = Number(amount);
     if (!Number.isFinite(value) || value <= 0) return setMessage("Enter an amount greater than zero.");
@@ -239,11 +299,29 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, onExitOrdersChange }
     <div className="output-box"><strong>{outputAmount === null ? "—" : outputAmount.toLocaleString("en-US", { maximumFractionDigits: 9 })}</strong><span>{side === "Buy" ? token.symbol : "SOL"}</span></div>
     <div className="slippage-row"><span>Slippage tolerance</span><div>{[50, 100, 300].map(value => <button key={value} className={slippage === value ? "selected" : ""} onClick={() => { setSlippage(value); clear(); }}>{value / 100}%</button>)}</div></div>
     <div className="quote-details"><span>Price impact <strong className={priceImpact > .05 ? "negative" : "positive"}>{quote ? priceImpact.toFixed(2) + "%" : "—"}</strong></span><span>Slippage <strong>{(slippage / 100).toFixed(2)}%</strong></span></div>
-    {quote && <div className="trade-review trade-review-live" role="status"><strong>Live pre-sign review</strong><span>Exact input <b>{inputAmountExact} {side === "Buy" ? "SOL" : token.symbol}</b></span><span>Expected output <b>{outputAmountExact} {side === "Buy" ? token.symbol : "SOL"}</b></span><span>Minimum received <b>{minimumOutput} {side === "Buy" ? token.symbol : "SOL"}</b></span><span>Price impact <b className={priceImpactPercent >= 1 ? "negative" : "positive"}>{priceImpactPercent.toFixed(2)}%</b></span><span>Jupiter route <b>{quote.router ?? "Jupiter aggregator"}</b></span><span>Fee mint <b>{quote.feeMint ? short(quote.feeMint) : quote.platformFee?.feeMint ? short(quote.platformFee.feeMint) : "None reported"}</b></span><span>Token verification <b className={token.verified === false ? "negative" : token.verified ? "positive" : ""}>{token.verified === true ? "Verified" : token.verified === false ? "Unverified" : "Not reported"}</b></span><span>Simulation <b className={simulation?.ok ? "positive" : "negative"}>{simulation?.ok ? "Passed" + (simulation.unitsConsumed ? " · " + simulation.unitsConsumed.toLocaleString() + " units" : "") : simulation ? "Failed — request a new quote" : "Checking"}</b></span><span>Quote status <b className={quoteFresh ? "positive" : "negative"}>{quoteFresh ? `Live · refreshes in ${Math.max(0, Math.ceil((12_000 - quoteAge) / 1_000))}s` : "Expired — refreshing"}</b></span>{simulation?.error && <small>{simulation.error}</small>}</div>}
+    {quote && <div className="trade-review trade-review-live" role="status">
+      <strong>Live pre-sign review</strong>
+      <span>Exact input <b>{inputAmountExact} {side === "Buy" ? "SOL" : token.symbol}</b></span>
+      <span>Expected output <b>{outputAmountExact} {side === "Buy" ? token.symbol : "SOL"}</b></span>
+      <span>Minimum received <b>{minimumOutput} {side === "Buy" ? token.symbol : "SOL"}</b></span>
+      <span>Price impact <b className={priceImpactPercent >= 1 ? "negative" : "positive"}>{priceImpactPercent.toFixed(2)}%</b></span>
+      <span>Jupiter route <b>{quote.router ?? "Jupiter aggregator"}</b></span>
+      <span className="fee-mint-row">Fee mint <b>{feeMint === SOL_MINT
+        ? <span className="fee-mint-wrapped" title={`Mint: ${feeMint}. Routing/pool fees are already factored into the quote.`}>Wrapped SOL (wSOL)<small className="fee-mint-note">Mint: {feeMint}. Routing/pool fees are already factored into the quote.</small></span>
+        : feeMint ? short(feeMint) : "None reported"}</b></span>
+      <span>Token verification <b className={token.verified === false ? "negative" : token.verified ? "positive" : ""}>{token.verified === true ? "Verified" : token.verified === false ? "Unverified" : "Not reported"}</b></span>
+      <span>Simulation <b className={!publicKey ? "simulation-muted" : simulationStatus === "ready" ? "positive" : simulationStatus === "unavailable" ? "negative" : "simulation-muted"}>
+        {!publicKey ? "Connect wallet to simulate" : simulationStatus === "ready"
+          ? `Ready${simulation?.unitsConsumed != null ? " · " + simulation.unitsConsumed.toLocaleString() + " units" : ""}`
+          : simulationStatus === "unavailable" ? "Unavailable (RPC busy)" : "Checking"}
+      </b></span>
+      <span>Quote status <b className={quoteFresh ? "positive" : "negative"}>{quoteFresh ? `Live · refreshes in ${Math.max(0, Math.ceil((12_000 - quoteAge) / 1_000))}s` : "Expired — refreshing"}</b></span>
+      {simulation?.error && <small>{simulation.error}</small>}
+    </div>}
     <PoolAudit tokenAddress={token.address} orderSizeUsd={Number.isFinite(orderSizeUsd) ? orderSizeUsd : 0} />
     {warnings.length > 0 && <div className="trade-warnings" role="alert"><strong>Trade warning</strong>{warnings.map(warning => <span key={warning}>{warning}</span>)}</div>}
     {swapOrder && simulation?.ok && <label className="trade-acknowledgement"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledledged(event.target.checked)} /> I reviewed the output, fees, simulation, and risk warnings.</label>}
-    {!swapOrder && <button className={"swap-button preview-action " + side.toLowerCase()} onClick={() => { if (!quote) void requestQuote(); else void prepareSwap(); }} disabled={busy || quoting}>{quoting ? "Fetching live quote..." : busy ? "Preparing Jupiter route..." : quote ? <><Wallet size={15} /> Review & sign</> : "Request a quote"}</button>}
+    {!swapOrder && <button className={"swap-button preview-action " + side.toLowerCase()} onClick={() => { if (!quote) void requestQuote(); else void prepareSwap(); }} disabled={busy || quoting || Boolean(publicKey && simulationStatus === "checking")}>{quoting ? "Fetching live quote..." : busy ? "Preparing Jupiter route..." : quote ? <><Wallet size={15} />{!publicKey ? "Connect wallet to simulate" : simulationStatus === "unavailable" ? "Retry simulation" : "Checking simulation..."}</> : "Request a quote"}</button>}
     <button className={"swap-button " + side.toLowerCase()} onClick={quote ? confirm : requestQuote} disabled={busy || Boolean(quote && (!simulation?.ok || !acknowledged || !quoteFresh))}>{busy ? (quote ? "Refreshing live route…" : "Fetching route…") : quote ? <><Wallet size={15} /> Confirm & sign</> : "Get quote"}</button>
     {message && <p className="trade-message" role="alert">{message}</p>}{signature && <a className="trade-success" href={"https://solscan.io/tx/" + signature} target="_blank" rel="noreferrer">Swap confirmed <ExternalLink size={12} /></a>}
   </section>;

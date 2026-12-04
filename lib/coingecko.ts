@@ -99,7 +99,7 @@ async function candlePrice(tokenAddress: string, timestamp: number): Promise<num
 
 type ParsedTrade = { signature: string; timestamp: number; side: "buy" | "sell"; fillPriceUsd: number; notionalUsd: number | null };
 
-function parseTrades(payload: unknown, tokenAddress: string): ParsedTrade[] {
+function parseTrades(payload: unknown): ParsedTrade[] {
   const root = object(payload); const rows = Array.isArray(root.data) ? root.data : Array.isArray(root.trades) ? root.trades : [];
   return rows.flatMap(raw => {
     const row = object(raw); const attr = object(row.attributes);
@@ -126,7 +126,7 @@ export async function getExecutionReport(wallet: string, tokenAddress: string, s
   let rawTrades: ParsedTrade[] = [];
   try {
     const tradesResponse = await coinGeckoOnchain(`/onchain/networks/solana/wallets/${encodeURIComponent(wallet)}/trades`, 20);
-    source = tradesResponse.source; rawTrades = parseTrades(tradesResponse.data, tokenAddress);
+    source = tradesResponse.source; rawTrades = parseTrades(tradesResponse.data);
     try { const pnlResponse = await coinGeckoOnchain(`/onchain/wallets/${encodeURIComponent(wallet)}/pnl`, 20); pnl = pnlResponse.data; } catch { /* PnL is optional on non-Analyst plans. */ }
   } catch { rawTrades = await rpcFallbackTrades(wallet, tokenAddress); source = "solana-rpc"; }
   const matching = rawTrades.filter(trade => trade.fillPriceUsd > 0);
