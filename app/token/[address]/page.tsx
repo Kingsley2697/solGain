@@ -182,11 +182,14 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, verificationAcknowle
         controller.abort();
         setSimulation({ ok: false, error: "Simulation request timed out.", unitsConsumed: null, logs: [] });
         setSimulationStatus("unavailable");
-      }, 4_000);
+      }, 10_000);
 
       void (async () => {
         try {
           const order = await getJupiterSwapOrder(quote.inputMint, quote.outputMint, quote.inAmount, slippage, publicKey, controller.signal);
+          // Keep the fresh route visible if simulation is slow or an RPC is
+          // unavailable. It is never signable until a later simulation passes.
+          setSwapOrder(order);
           const result = await simulateJupiterSwap(order, controller.signal);
           if (controller.signal.aborted) return;
           setSimulation(result);
@@ -310,23 +313,22 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, verificationAcknowle
       <span>Minimum received <b>{minimumOutput} {side === "Buy" ? token.symbol : "SOL"}</b></span>
       <span>Price impact <b className={priceImpactPercent >= 1 ? "negative" : "positive"}>{priceImpactPercent.toFixed(2)}%</b></span>
       <span>Jupiter route <b>{quote.router ?? "Jupiter aggregator"}</b></span>
-      <span className="fee-mint-row">Fee mint <b>{feeMint === SOL_MINT
-        ? <span className="fee-mint-wrapped" title={`Mint: ${feeMint}. Routing/pool fees are already factored into the quote.`}>Wrapped SOL (wSOL)<small className="fee-mint-note">Mint: {feeMint}. Routing/pool fees are already factored into the quote.</small></span>
-        : feeMint ? short(feeMint) : "None reported"}</b></span>
+      <span className="fee-mint-row whitespace-nowrap">Fee asset <b>{feeMint === SOL_MINT ? "Wrapped SOL" : feeMint ? short(feeMint) : "None reported"}</b></span>
       <span>Token verification <b className={token.impersonates || token.providerVerification === "unverified" ? "negative" : token.providerVerification === "verified" ? "positive" : "unknown-verification"}>{token.impersonates ? "Impersonator" : token.providerVerification === "verified" ? "Verified" : token.providerVerification === "unverified" ? "Unverified" : "🟡 Unknown"}</b></span>
       <span>Simulation <b className={!publicKey ? "simulation-muted" : simulationStatus === "ready" ? "positive" : simulationStatus === "unavailable" ? "negative" : "simulation-muted"}>
         {!publicKey ? "Connect wallet to simulate" : simulationStatus === "ready"
           ? `Ready${simulation?.unitsConsumed != null ? " · " + simulation.unitsConsumed.toLocaleString() + " units" : ""}`
-          : simulationStatus === "unavailable" ? "Unavailable (RPC busy)" : "Checking"}
+          : simulationStatus === "unavailable" ? "Unavailable — route details remain available" : "Checking"}
       </b></span>
       <span>Quote status <b className={quoteFresh ? "positive" : "negative"}>{quoteFresh ? `Live · refreshes in ${Math.max(0, Math.ceil((12_000 - quoteAge) / 1_000))}s` : "Expired — refreshing"}</b></span>
+      {simulationStatus === "unavailable" && <small>Simulation timed out or an RPC was busy. Review the route above and retry simulation before signing.</small>}
       {simulation?.error && <small>{simulation.error}</small>}
     </div>}
     <PoolAudit tokenAddress={token.address} orderSizeUsd={Number.isFinite(orderSizeUsd) ? orderSizeUsd : 0} />
     {warnings.length > 0 && <div className="trade-warnings" role="alert"><strong>Trade warning</strong>{warnings.map(warning => <span key={warning}>{warning}</span>)}</div>}
     {swapOrder && simulation?.ok && <label className="trade-acknowledgement"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledledged(event.target.checked)} /> I reviewed the output, fees, simulation, and risk warnings.</label>}
     {!swapOrder && <button className={"swap-button preview-action " + side.toLowerCase()} onClick={() => { if (!quote) void requestQuote(); else void prepareSwap(); }} disabled={buyBlockedByVerification || busy || quoting || Boolean(publicKey && simulationStatus === "checking")}>{quoting ? "Fetching live quote..." : busy ? "Preparing Jupiter route..." : quote ? <><Wallet size={15} />{!publicKey ? "Connect wallet to simulate" : simulationStatus === "unavailable" ? "Retry simulation" : "Checking simulation..."}</> : "Request a quote"}</button>}
-    <button className={"swap-button " + side.toLowerCase()} onClick={quote ? confirm : requestQuote} disabled={buyBlockedByVerification || busy || Boolean(quote && (!simulation?.ok || !acknowledged || !quoteFresh || simulationStatus === "unavailable"))}>{busy ? (quote ? "Refreshing live route…" : "Fetching route…") : token.impersonates && verificationAcknowledged ? "Trade Impersonator Token" : quote ? simulationStatus === "unavailable" ? "Try Again" : <><Wallet size={15} /> Confirm & sign</> : "Get quote"}</button>
+    <button className={"swap-button " + side.toLowerCase()} onClick={quote ? simulationStatus === "unavailable" ? () => void requestQuote() : confirm : requestQuote} disabled={buyBlockedByVerification || busy || Boolean(quote && simulationStatus !== "unavailable" && (!simulation?.ok || !acknowledged || !quoteFresh))}>{busy ? (quote ? "Refreshing live route…" : "Fetching route…") : token.impersonates && verificationAcknowledged ? "Trade Impersonator Token" : quote ? simulationStatus === "unavailable" ? "Retry simulation" : <><Wallet size={15} /> Confirm & sign</> : "Get quote"}</button>
     {message && <p className="trade-message" role="alert">{message}</p>}{signature && <a className="trade-success" href={"https://solscan.io/tx/" + signature} target="_blank" rel="noreferrer">Swap confirmed <ExternalLink size={12} /></a>}
   </section>;
 }
