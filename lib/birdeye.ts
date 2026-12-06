@@ -1,4 +1,6 @@
 import type { MarketToken } from "@/lib/market";
+import { getMarketCap } from "@/lib/market-cap";
+import { getTokenIdentity } from "@/lib/token-identity";
 
 type ApiToken = {
   address?: string;
@@ -15,7 +17,6 @@ type ApiToken = {
   fullyDilutedValuation?: number;
   circulatingSupply?: number;
   circulating_supply?: number;
-  supply?: number;
   totalSupply?: number;
   total_supply?: number;
   holder?: number;
@@ -37,8 +38,8 @@ export type BirdeyeDiscovery = { tokens: MarketToken[]; fallback: boolean; sourc
 type SearchResponse = { items?: BirdeyeSearchToken[]; error?: string };
 type CachedValue<T> = { value: T; savedAt: number };
 const colors = ["#86a9d8", "#e1a56f", "#9b8acb", "#76b7a5", "#c78091", "#a5a663"];
-const marketCacheKey = "solgain:market-cache:v3";
-const tokenCachePrefix = "solgain:token-cache:v2:";
+const marketCacheKey = "solgain:market-cache:v4";
+const tokenCachePrefix = "solgain:token-cache:v3:";
 const browserCacheMs = 10 * 60_000;
 const tokenRequests = new Map<string, Promise<MarketToken | null>>();
 const requestTimeoutMs = 10_000;
@@ -94,6 +95,15 @@ function writeCache<T>(key: string, value: T) {
 
 function mapToken(token: ApiToken, index = 0): MarketToken | null {
   if (!token.address || !token.name || !token.symbol) return null;
+  // Raw mint supply is decimals-scaled. Only use provider circulating supply,
+  // which is already in display units, for every market-cap calculation.
+  const circulatingSupply = numberOrUndefined(token.circulatingSupply ?? token.circulating_supply);
+  const marketCap = getMarketCap(token.address, {
+    price: Number(token.price) || 0,
+    circulatingSupply,
+    reportedMarketCap: numberOrUndefined(token.mc ?? token.marketCap),
+  });
+  const identity = getTokenIdentity({ address: token.address, symbol: token.symbol, providerVerified: verifiedOrUndefined(token) });
   return {
     address: token.address,
     name: token.name,
@@ -102,13 +112,15 @@ function mapToken(token: ApiToken, index = 0): MarketToken | null {
     change: Number(token.priceChange1hPercent ?? token.v24hChangePercent ?? token.priceChange24hPercent) || 0,
     changeWindow: token.priceChange1hPercent === undefined ? "24h" : "1h",
     volume24h: Number(token.v24hUSD) || 0,
-    marketCap: Number(token.mc ?? token.marketCap) || 0,
+    marketCap: marketCap.value,
     fdv: numberOrUndefined(token.fdv ?? token.fullyDilutedValuation),
-    circulatingSupply: numberOrUndefined(token.circulatingSupply ?? token.circulating_supply ?? token.supply),
+    circulatingSupply: marketCap.circulatingSupply,
     totalSupply: numberOrUndefined(token.totalSupply ?? token.total_supply),
     holders: numberOrUndefined(token.holder ?? token.holderCount ?? token.holder_count ?? token.holders),
     liquidity: numberOrUndefined(token.liquidity),
-    verified: verifiedOrUndefined(token),
+    verified: identity.verified,
+    impersonates: identity.impersonates,
+    unstableMarketCap: marketCap.unstable,
     createdAt: timestampOrUndefined(token.creationTime ?? token.createdAt),
     logoURI: token.logoURI,
     color: colors[index % colors.length],

@@ -55,11 +55,11 @@ function LivePrice({ value }: { value: number }) {
 function TokenRow({ token, index, pinned, tick }: { token: MarketToken; index: number; pinned: boolean; tick?: "up" | "down" }) {
   const up = token.change >= 0;
   return <div className={`token-row${pinned ? " pinned-token" : ""}`}>
-    <Link href={`/token/${token.address}`} className="token-identity" aria-label={`Open ${token.name} token page`} onClick={() => setActiveToken(token.address)} onMouseEnter={() => void prefetchBirdeyeToken(token.address)} onFocus={() => void prefetchBirdeyeToken(token.address)}><span className="rank">{String(index + 1).padStart(2, "0")}</span><span className="token-mark" style={{ "--token-color": token.color } as React.CSSProperties}>{token.symbol.slice(0, 2)}</span><span className="token-name"><strong>{token.name}</strong><small>{token.symbol}</small></span></Link>
+    <Link href={`/token/${token.address}`} className="token-identity" aria-label={`Open ${token.name} token page`} onClick={() => setActiveToken(token.address)} onMouseEnter={() => void prefetchBirdeyeToken(token.address)} onFocus={() => void prefetchBirdeyeToken(token.address)}><span className="rank">{String(index + 1).padStart(2, "0")}</span><span className="token-mark" style={{ "--token-color": token.color } as React.CSSProperties}>{token.symbol.slice(0, 2)}</span><span className="token-name"><strong>{token.name}</strong><small>{token.symbol} · {token.address.slice(0, 2)}…{token.address.slice(-3)}{token.impersonates ? <b className="unverified-badge">UNVERIFIED</b> : null}</small></span></Link>
     <div className={`metric price-metric ${tick ? `price-tick-${tick}` : ""}`}><strong><LivePrice value={token.price} /></strong><small>USD</small></div>
     <div className={`metric change ${up ? "positive" : "negative"}`}><strong>{up ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}{Math.abs(token.change).toFixed(1)}%</strong><small>{token.changeWindow.toUpperCase()}</small></div>
     <div className={`metric ${tick ? `price-tick-${tick}` : ""}`}><strong>{compact(token.volume24h)}</strong><small>24H VOL</small></div>
-    <div className={`metric ${tick ? `price-tick-${tick}` : ""}`}><strong>{compact(token.marketCap)}</strong><small>MARKET CAP</small></div>
+    <div className={`metric ${tick ? `price-tick-${tick}` : ""}`}><strong>{compact(token.marketCap)}</strong><small>MARKET CAP{token.unstableMarketCap ? " · ⚠️ Unstable Data" : ""}</small></div>
     <div className="metric liquidity"><strong>{token.liquidity === undefined ? "—" : compact(token.liquidity)}</strong><small>LIQUIDITY</small></div>
     <Link href={`/token/${token.address}`} className="market-detail" onClick={() => setActiveToken(token.address)}>Live chart</Link><div className="row-actions"><WatchlistButton address={token.address} /><Link href={`/token/${token.address}`} className="row-open" aria-label={`Open ${token.name}`} onClick={() => setActiveToken(token.address)}><ExternalLink size={14} /></Link></div>
   </div>;
@@ -68,7 +68,7 @@ function TokenRow({ token, index, pinned, tick }: { token: MarketToken; index: n
 function MobileTokenRow({ token, index, pinned, tick }: { token: MarketToken; index: number; pinned: boolean; tick?: "up" | "down" }) {
   const up = token.change >= 0;
   return <Link href={`/token/${token.address}`} className={`mobile-token-row${pinned ? " pinned-token" : ""}`} aria-label={`Open ${token.name} token page`} onClick={() => setActiveToken(token.address)} onMouseEnter={() => void prefetchBirdeyeToken(token.address)} onFocus={() => void prefetchBirdeyeToken(token.address)}>
-    <span className="mobile-token-identity"><span className="mobile-token-icon"><span className="token-mark" style={{ "--token-color": token.color } as React.CSSProperties}>{token.symbol.slice(0, 2)}</span><span className="mobile-rank">{index + 1}</span></span><span className="mobile-token-copy"><span><strong>{token.name}</strong><small>{token.symbol}</small></span><em>{compact(token.marketCap)} MC</em></span></span>
+    <span className="mobile-token-identity"><span className="mobile-token-icon"><span className="token-mark" style={{ "--token-color": token.color } as React.CSSProperties}>{token.symbol.slice(0, 2)}</span><span className="mobile-rank">{index + 1}</span></span><span className="mobile-token-copy"><span><strong>{token.name}</strong><small>{token.symbol} · {token.address.slice(0, 2)}…{token.address.slice(-3)}{token.impersonates ? " · UNVERIFIED" : ""}</small></span><em>{compact(token.marketCap)} MC · {token.address.slice(0, 2)}…{token.address.slice(-3)}{token.unstableMarketCap ? " · ⚠️ Unstable Data" : ""}</em></span></span>
     <span className={`mobile-token-quote ${tick ? `price-tick-${tick}` : ""}`}><strong><LivePrice value={token.price} /></strong><em className={up ? "positive" : "negative"}>{up ? "+" : ""}{token.change.toFixed(1)}% <small>24H</small></em></span>
   </Link>;
 }
@@ -138,10 +138,10 @@ export default function Home() {
   const [refreshing, setRefreshing] = useState(true);
   const [error, setError] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [minimumLiquidity, setMinimumLiquidity] = useState("0");
-  const [minimumVolume, setMinimumVolume] = useState("0");
-  const [minimumScore, setMinimumScore] = useState("0");
-  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [minimumLiquidity, setMinimumLiquidity] = useState("10000");
+  const [minimumVolume, setMinimumVolume] = useState("5000");
+  const [minimumScore, setMinimumScore] = useState("50");
+  const [verifiedOnly, setVerifiedOnly] = useState(true);
   const [newPairsOnly, setNewPairsOnly] = useState(false);
   const [searchResults, setSearchResults] = useState<BirdeyeSearchToken[]>([]);
   const [searching, setSearching] = useState(false);
@@ -273,6 +273,7 @@ export default function Home() {
         && (!newPairsOnly || isNew);
     });
     const ranked = [...filtered].sort((left, right) => {
+      if (left.verified !== right.verified) return left.verified ? -1 : 1;
       if (activeTab === "Top Gainers") return right.change - left.change;
       if (activeTab === "Top Losers") return left.change - right.change;
       if (activeTab === "New Launches") return (right.createdAt ?? 0) - (left.createdAt ?? 0);
@@ -280,7 +281,13 @@ export default function Home() {
     });
     const pins = pinnedTokens.slice(0, visibleCount);
     const pinnedAddresses = new Set(pins.map(token => token.address));
-    const entries = [...pins, ...ranked.filter(token => !pinnedAddresses.has(token.address))];
+    const pinnedRanked = [...pins, ...ranked.filter(token => !pinnedAddresses.has(token.address))];
+    // A user pin cannot promote an unverified mint over a verified market.
+    // In Trending, suppress unverified-only results rather than presenting one
+    // as the top trend.
+    const verified = pinnedRanked.filter(token => token.verified === true);
+    const unverified = pinnedRanked.filter(token => token.verified !== true);
+    const entries = activeTab === "Trending" ? verified.length ? [...verified, ...unverified] : [] : [...verified, ...unverified];
     return { visible: entries.slice(0, visibleCount) };
   }, [activeTab, additionalTokens, minimumLiquidity, minimumScore, minimumVolume, newPairsOnly, pinnedTokens, tokens, verifiedOnly, visibleCount]);
   const pinnedAddresses = useMemo(() => new Set(pinnedTokens.map(token => token.address)), [pinnedTokens]);
@@ -302,7 +309,7 @@ export default function Home() {
           <div className="eyebrow">TOKEN SCREENER</div>
           <div className="welcome-marquee" role="region" aria-label="SolGain ecosystem and data providers">
             <div className="welcome-marquee-heading">
-              <h1 className="welcome-marquee-pill">Welcome to SolGain</h1>
+              <h1 className="welcome-marquee-pill"><span className="solana-text">Welcome to SolGain</span></h1>
               <span className="welcome-marquee-divider" aria-hidden="true">·</span>
             </div>
             <div className="welcome-marquee-viewport" tabIndex={0}>
@@ -331,7 +338,7 @@ export default function Home() {
           <button className="filter-button" onClick={() => setFiltersOpen(open => !open)} aria-expanded={filtersOpen}><SlidersHorizontal size={14} /> Filters</button>
         </div>
       </div>
-      {filtersOpen && <section className="discovery-filters" aria-label="Token discovery filters"><div><label>Min liquidity (USD)<input type="number" min="0" value={minimumLiquidity} onChange={event => setMinimumLiquidity(event.target.value)} /></label><label>Min 24h volume (USD)<input type="number" min="0" value={minimumVolume} onChange={event => setMinimumVolume(event.target.value)} /></label><label>Min transparent score<input type="number" min="0" max="100" value={minimumScore} onChange={event => setMinimumScore(event.target.value)} /></label></div><div className="discovery-toggles"><label><input type="checkbox" checked={verifiedOnly} onChange={event => setVerifiedOnly(event.target.checked)} /> Verified only</label><label><input type="checkbox" checked={newPairsOnly} onChange={event => setNewPairsOnly(event.target.checked)} /> New pairs (under 7 days)</label><button onClick={() => { setMinimumLiquidity("0"); setMinimumVolume("0"); setMinimumScore("0"); setVerifiedOnly(false); setNewPairsOnly(false); }}>Reset</button></div><p>Transparent score: liquidity (30), 24h activity (25), holder count (20), verification (15), and market cap (10). Authority and holder-concentration filters remain available on each token&apos;s live safety scan.</p></section>}
+      {filtersOpen && <section className="discovery-filters" aria-label="Token discovery filters"><div><label>Min liquidity (USD)<input type="number" min="0" value={minimumLiquidity} onChange={event => setMinimumLiquidity(event.target.value)} /></label><label>Min 24h volume (USD)<input type="number" min="0" value={minimumVolume} onChange={event => setMinimumVolume(event.target.value)} /></label><label>Min transparent score<input type="number" min="0" max="100" value={minimumScore} onChange={event => setMinimumScore(event.target.value)} /></label></div><div className="discovery-toggles"><label><input type="checkbox" checked={verifiedOnly} onChange={event => setVerifiedOnly(event.target.checked)} /> Verified only</label><label><input type="checkbox" checked={newPairsOnly} onChange={event => setNewPairsOnly(event.target.checked)} /> New pairs (under 7 days)</label><button onClick={() => { setMinimumLiquidity("10000"); setMinimumVolume("5000"); setMinimumScore("50"); setVerifiedOnly(true); setNewPairsOnly(false); }}>Reset</button></div><p>Transparent score: liquidity (30), 24h activity (25), holder count (20), verification (15), and market cap (10). Authority and holder-concentration filters remain available on each token&apos;s live safety scan.</p></section>}
       <div className="market-strip"><div className="live-label"><i /> {error ? "MARKET UNAVAILABLE" : "LIVE MARKET"}</div><div className="market-stat"><small>24H VOLUME</small><strong>{compact(totalVolume)}</strong></div><div className="market-stat"><small>TOP 24H MOVER</small><strong>{largestMover?.symbol ?? "—"}</strong><em className={largestMover && largestMover.change >= 0 ? "positive" : "negative"}>{largestMover ? `${largestMover.change >= 0 ? "+" : ""}${largestMover.change.toFixed(1)}%` : "—"}</em></div><div className="market-signal"><span><Sparkles size={14} /></span><small>DATA MODE</small><strong>{error ? "Unavailable" : "Live feed"}</strong></div></div>
       <section className="tokens-section" aria-labelledby="tokens-heading">      <div className="section-topline"><div className="tab-list" role="tablist" aria-label="Token rankings">{tabs.map(tab => <button key={tab} role="tab" data-market-tab={tab} aria-selected={activeTab === tab} className={activeTab === tab ? "selected" : ""} onClick={() => { if (tab !== activeTab) { setRefreshing(true); setAdditionalTokens([]); setVisibleCount(marketFeedSize); setNextOffset(marketFeedSize); setHasMore(tab !== "New Launches" && tab !== "Memecoins"); setPaginationError(""); setActiveTab(tab); } }}>{tab === "Trending" && <Flame size={14} />}{tab}</button>)}</div><div className="table-status"><i className={refreshing ? "refreshing" : ""} />{error ? "Market data unavailable" : refreshing ? `Loading ${activeTab}…` : "Market data live"}<span>·</span>{updated ? `Updated ${updated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : "Syncing market"}</div></div>
         <div className="token-table" role="table" aria-labelledby="tokens-heading"><div className="table-header" role="row"><span id="tokens-heading" role="columnheader">TOKEN <ChevronDown size={12} /></span><span role="columnheader">PRICE</span><span role="columnheader">24H CHANGE</span><span role="columnheader">24H VOLUME</span><span role="columnheader">MARKET CAP</span><span role="columnheader">LIQUIDITY</span><span role="columnheader">DETAILS</span><span role="columnheader" /></div>{visible.length ? visible.map((token, index) => <TokenRow key={token.address} token={token} index={index} pinned={pinnedAddresses.has(token.address)} tick={priceTicks[token.address]} />) : <div className="empty-state"><Search size={19} /><strong>{error ? "Live market data unavailable" : "No tokens found"}</strong><span>{error ? "No cached or simulated prices are shown. Check your market-data connection and retry." : "Try another loaded token or paste a token address."}</span></div>}</div>

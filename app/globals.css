@@ -95,6 +95,10 @@ a { color: inherit; text-decoration: none; }
 .trade-review-live > strong { color: #a9f6c4; }
 .trade-warnings { border-color: #64422f; background: rgba(184, 105, 43, .09); color: #e6c1a5; }
 .trade-warnings span { line-height: 1.35; }
+.unverified-badge { margin-left: 5px; color: #ff7272; font-size: 8px; font-weight: 800; letter-spacing: .04em; }
+.unverified-token-banner { margin: 12px 0; padding: 10px 12px; border: 1px solid #dc4f4f; border-radius: 5px; color: #ff9b9b; background: rgba(185, 36, 36, .14); font-size: 11px; }
+.unverified-token-banner strong { color: #ff6868; }
+.market-cap-unstable { color: #f0b35b !important; }
 .trade-acknowledgement { display: flex; align-items: flex-start; gap: 7px; margin: 10px 12px; color: #bbb8c1; font-size: 9px; line-height: 1.35; cursor: pointer; }
 .trade-acknowledgement input { accent-color: #32cf70; margin-top: 1px; }
 .offline-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; color: var(--foreground); background: radial-gradient(ellipse at 50% -25%, rgba(167,139,250,.16), transparent 60%), var(--background); }
@@ -1701,6 +1705,10 @@ body { background: var(--background); }
 
 @media (max-width: 760px) {
   .welcome-marquee { width: 100%; max-width: 560px; }
+  .discovery-filters { position: relative; z-index: 1; margin: 0 0 20px; padding: 12px; }
+  .discovery-filters > div:first-child { grid-template-columns: 1fr; gap: 9px; }
+  .discovery-toggles { align-items: flex-start; flex-wrap: wrap; gap: 10px 14px; }
+  .discovery-toggles button { margin-left: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {

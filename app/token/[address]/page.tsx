@@ -115,7 +115,7 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, onExitOrdersChange }
   const tokenIsNew = token.createdAt !== undefined && token.createdAt <= Date.now() && Date.now() - token.createdAt < 7 * 24 * 60 * 60 * 1000;
   const warnings = [
     ...(riskUnavailable ? ["Risk scan is unavailable. Verify this token independently before trading."] : []),
-    ...(token.verified === false ? ["This token is not verified by the market-data provider."] : []),
+    ...(token.impersonates ? [`UNVERIFIED - This is NOT real ${token.impersonates}.`] : token.verified === false ? ["This token is not verified by the market-data provider."] : []),
     ...(tokenIsNew ? [`This token was created ${relativeAge(token.createdAt!)}. Newly created tokens can be especially volatile.`] : []),
     ...(risk && risk.score < 40 ? ["RugCheck reports a high-risk score."] : []),
     ...(risk && !risk.mintAuthorityDisabled ? ["Mint authority is active."] : []),
@@ -322,7 +322,7 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, onExitOrdersChange }
     {warnings.length > 0 && <div className="trade-warnings" role="alert"><strong>Trade warning</strong>{warnings.map(warning => <span key={warning}>{warning}</span>)}</div>}
     {swapOrder && simulation?.ok && <label className="trade-acknowledgement"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledledged(event.target.checked)} /> I reviewed the output, fees, simulation, and risk warnings.</label>}
     {!swapOrder && <button className={"swap-button preview-action " + side.toLowerCase()} onClick={() => { if (!quote) void requestQuote(); else void prepareSwap(); }} disabled={busy || quoting || Boolean(publicKey && simulationStatus === "checking")}>{quoting ? "Fetching live quote..." : busy ? "Preparing Jupiter route..." : quote ? <><Wallet size={15} />{!publicKey ? "Connect wallet to simulate" : simulationStatus === "unavailable" ? "Retry simulation" : "Checking simulation..."}</> : "Request a quote"}</button>}
-    <button className={"swap-button " + side.toLowerCase()} onClick={quote ? confirm : requestQuote} disabled={busy || Boolean(quote && (!simulation?.ok || !acknowledged || !quoteFresh))}>{busy ? (quote ? "Refreshing live route…" : "Fetching route…") : quote ? <><Wallet size={15} /> Confirm & sign</> : "Get quote"}</button>
+    <button className={"swap-button " + side.toLowerCase()} onClick={quote ? confirm : requestQuote} disabled={busy || Boolean(quote && (!simulation?.ok || !acknowledged || !quoteFresh || simulationStatus === "unavailable"))}>{busy ? (quote ? "Refreshing live route…" : "Fetching route…") : quote ? simulationStatus === "unavailable" ? "Try Again" : <><Wallet size={15} /> Confirm & sign</> : "Get quote"}</button>
     {message && <p className="trade-message" role="alert">{message}</p>}{signature && <a className="trade-success" href={"https://solscan.io/tx/" + signature} target="_blank" rel="noreferrer">Swap confirmed <ExternalLink size={12} /></a>}
   </section>;
 }
@@ -431,8 +431,9 @@ export default function TokenPage() {
               <small className="pair-conversion">{solUsd ? (quoteCurrency === "USD" ? `◎ ${(token.price / solUsd).toPrecision(4)}` : `$${token.price.toPrecision(4)}`) : "Loading SOL pair…"}</small>
             </div>
             <button className="hero-alert-button" onClick={() => setAlertOpen(true)}><Bell size={16} /><span>Price alert</span></button>
-            <div className="hero-metrics"><div><span>MARKET CAP</span><strong>{money(token.marketCap)}</strong></div><div><span>LIQUIDITY</span><strong>{token.liquidity === undefined ? "Not reported" : money(token.liquidity)}</strong></div><div><span>HOLDERS</span><strong>{token.holders?.toLocaleString() ?? "Not reported"}</strong></div></div>
+            <div className="hero-metrics"><div><span>MARKET CAP</span><strong>{money(token.marketCap)}</strong>{token.unstableMarketCap && <small className="market-cap-unstable">⚠️ Unstable Data</small>}</div><div><span>LIQUIDITY</span><strong>{token.liquidity === undefined ? "Not reported" : money(token.liquidity)}</strong></div><div><span>HOLDERS</span><strong>{token.holders?.toLocaleString() ?? "Not reported"}</strong></div></div>
           </section>
+          {token.impersonates && <div className="unverified-token-banner" role="alert"><strong>UNVERIFIED</strong> - This is NOT real {token.impersonates}. Verify the mint address before trading.</div>}
           <div id="markets"><span id="activity" /><PriceChart address={token.address} token={token} expandActivity={detailTab === "Activity"} exitOrders={exitOrders} /></div>
         </div>
         <aside className="token-sidebar">

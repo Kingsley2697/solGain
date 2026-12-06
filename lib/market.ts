@@ -13,6 +13,8 @@ export type MarketToken = {
   holders?: number;
   liquidity?: number;
   verified?: boolean;
+  impersonates?: string;
+  unstableMarketCap?: boolean;
   createdAt?: number;
   logoURI?: string;
   color: string;
