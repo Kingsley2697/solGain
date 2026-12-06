@@ -20,7 +20,7 @@ function toBaseUnits(value: string, decimals: number) {
   return raw.toString();
 }
 
-export function TriggerStrategy({ token, decimals }: { token: MarketToken; decimals?: number }) {
+export function TriggerStrategy({ token, decimals, verificationAcknowledgementRequired, verificationAcknowledged }: { token: MarketToken; decimals?: number; verificationAcknowledgementRequired: boolean; verificationAcknowledged: boolean }) {
   const { publicKey, connect, signMessage, signTransaction } = useSolanaWallet();
   const [strategy, setStrategy] = useState<Strategy>("limit");
   const [side, setSide] = useState<Side>("buy");
@@ -33,6 +33,7 @@ export function TriggerStrategy({ token, decimals }: { token: MarketToken; decim
   const [message, setMessage] = useState("");
   const [signature, setSignature] = useState("");
   const sellingToken = side === "sell";
+  const buyBlockedByVerification = !sellingToken && verificationAcknowledgementRequired && !verificationAcknowledged;
   const inputMint = sellingToken ? token.address : SOL_MINT;
   const outputMint = sellingToken ? SOL_MINT : token.address;
   const inputSymbol = sellingToken ? token.symbol : "SOL";
@@ -40,6 +41,7 @@ export function TriggerStrategy({ token, decimals }: { token: MarketToken; decim
 
   const createStrategy = async () => {
     setMessage(""); setSignature("");
+    if (buyBlockedByVerification) return setMessage("Acknowledge the token risk before creating a buy strategy.");
     if (!publicKey) { try { await connect(); } catch (error) { setMessage(error instanceof Error ? error.message : "Connect a wallet to create a strategy."); } return; }
     if (!signMessage || !signTransaction) return setMessage("This wallet must support message and transaction signing for Jupiter Trigger.");
     if (inputDecimals === undefined) return setMessage("Token metadata is still loading.");
@@ -76,7 +78,7 @@ export function TriggerStrategy({ token, decimals }: { token: MarketToken; decim
     {strategy === "limit" ? <label className="strategy-field"><span>Execute when {token.symbol} is {sellingToken ? "at or above" : "at or below"} (USD)</span><input type="number" min="0" step="any" value={target} onChange={event => setTarget(event.target.value)} /></label> : <div className="strategy-fields"><label className="strategy-field"><span>Rounds</span><input type="number" min="2" step="1" value={rounds} onChange={event => setRounds(event.target.value)} /></label><label className="strategy-field"><span>Every (minutes)</span><input type="number" min="1" step="1" value={interval} onChange={event => setInterval(event.target.value)} /></label></div>}
     <div className="strategy-custody"><ShieldAlert size={14} /><span>Jupiter Trigger deposits this budget into a Jupiter/Privy-managed vault until it fills or is cancelled. It is separate from this app&apos;s instant non-custodial swaps.</span></div>
     <label className="trade-acknowledgement"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} /> I understand this strategy funds Jupiter&apos;s managed vault and may execute later.</label>
-    <button className="strategy-submit" onClick={() => void createStrategy()} disabled={busy || !acknowledged}>{busy ? "Preparing strategy…" : strategy === "limit" ? "Create target order" : "Create recurring DCA"}</button>
+    <button className="strategy-submit" onClick={() => void createStrategy()} disabled={busy || !acknowledged || buyBlockedByVerification}>{busy ? "Preparing strategy…" : !sellingToken && token.impersonates && verificationAcknowledged ? "Trade Impersonator Token" : strategy === "limit" ? "Create target order" : "Create recurring DCA"}</button>
     {message && <p className="trade-message" role="status">{message}</p>}{signature && <a className="trade-success" href={`https://solscan.io/tx/${signature}`} target="_blank" rel="noreferrer">View deposit <ExternalLink size={12} /></a>}
   </section>;
 }

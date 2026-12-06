@@ -1,3 +1,5 @@
+export type ProviderVerification = "verified" | "unverified" | "unknown";
+
 export type MarketToken = {
   address: string;
   name: string;
@@ -12,7 +14,7 @@ export type MarketToken = {
   totalSupply?: number;
   holders?: number;
   liquidity?: number;
-  verified?: boolean;
+  providerVerification: ProviderVerification;
   impersonates?: string;
   unstableMarketCap?: boolean;
   createdAt?: number;

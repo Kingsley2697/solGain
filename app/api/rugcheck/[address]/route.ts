@@ -30,8 +30,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ addr
       amount: Number(holder.uiAmount) || (Number(holder.amount) || 0) / 10 ** (Number(holder.decimals) || 0),
       percentage: Number(holder.pct) || 0,
     }));
-    const topHolderPct = holders[0]?.percentage ?? 0;
-    const topTenPct = holders.reduce((sum, holder) => sum + holder.percentage, 0);
+    const topTenHolders = report.topHolders?.slice(0, 10) ?? [];
+    const holderPercentages = topTenHolders.map(holder => holder.pct);
+    const holderPercentagesKnown = holderPercentages.length > 0 && holderPercentages.every((percentage): percentage is number => typeof percentage === "number" && Number.isFinite(percentage));
+    const topHolderPct = typeof topTenHolders[0]?.pct === "number" && Number.isFinite(topTenHolders[0].pct) ? topTenHolders[0].pct : undefined;
+    const topTenPct = holderPercentagesKnown ? holderPercentages.reduce((sum, percentage) => sum + percentage, 0) : undefined;
+    const mintAuthority = parsed?.mintAuthority;
+    const freezeAuthority = parsed?.freezeAuthority;
     const lockedPct = Math.max(0, ...((report.markets ?? []).map(market => Number(market.lp?.lpLockedPct) || Number(market.lp?.lpBurnedPct) || 0)));
     const riskPenalty = (report.risks ?? []).reduce((sum, risk) => sum + (risk.level?.toLowerCase() === "danger" ? 28 : risk.level?.toLowerCase() === "warn" ? 12 : 4), 0);
     const reportedScore = report.score_normalized ?? report.score_normalised;
@@ -40,8 +45,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ addr
       score,
       liquidityLocked: lockedPct >= 95,
       liquidityLockedPct: lockedPct,
-      mintAuthorityDisabled: !parsed?.mintAuthority,
-      freezeAuthorityDisabled: !parsed?.freezeAuthority,
+      mintAuthorityDisabled: typeof mintAuthority === "string" ? false : mintAuthority === null ? true : undefined,
+      freezeAuthorityDisabled: typeof freezeAuthority === "string" ? false : freezeAuthority === null ? true : undefined,
       decimals: Number(parsed?.decimals) || 0,
       topHolderPct,
       topTenPct,

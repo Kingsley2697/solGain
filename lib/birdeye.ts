@@ -1,4 +1,4 @@
-import type { MarketToken } from "@/lib/market";
+import type { MarketToken, ProviderVerification } from "@/lib/market";
 import { getMarketCap } from "@/lib/market-cap";
 import { getTokenIdentity } from "@/lib/token-identity";
 
@@ -38,8 +38,8 @@ export type BirdeyeDiscovery = { tokens: MarketToken[]; fallback: boolean; sourc
 type SearchResponse = { items?: BirdeyeSearchToken[]; error?: string };
 type CachedValue<T> = { value: T; savedAt: number };
 const colors = ["#86a9d8", "#e1a56f", "#9b8acb", "#76b7a5", "#c78091", "#a5a663"];
-const marketCacheKey = "solgain:market-cache:v4";
-const tokenCachePrefix = "solgain:token-cache:v3:";
+const marketCacheKey = "solgain:market-cache:v5";
+const tokenCachePrefix = "solgain:token-cache:v4:";
 const browserCacheMs = 10 * 60_000;
 const tokenRequests = new Map<string, Promise<MarketToken | null>>();
 const requestTimeoutMs = 10_000;
@@ -76,8 +76,9 @@ function timestampOrUndefined(value: unknown) {
   return timestamp < 10_000_000_000 ? timestamp * 1000 : timestamp;
 }
 
-function verifiedOrUndefined(token: ApiToken) {
-  return typeof token.verified === "boolean" ? token.verified : typeof token.isVerified === "boolean" ? token.isVerified : undefined;
+function providerVerification(token: ApiToken): ProviderVerification {
+  const value = typeof token.verified === "boolean" ? token.verified : typeof token.isVerified === "boolean" ? token.isVerified : undefined;
+  return value === true ? "verified" : value === false ? "unverified" : "unknown";
 }
 
 function readCache<T>(key: string): CachedValue<T> | null {
@@ -103,7 +104,7 @@ function mapToken(token: ApiToken, index = 0): MarketToken | null {
     circulatingSupply,
     reportedMarketCap: numberOrUndefined(token.mc ?? token.marketCap),
   });
-  const identity = getTokenIdentity({ address: token.address, symbol: token.symbol, providerVerified: verifiedOrUndefined(token) });
+  const identity = getTokenIdentity({ address: token.address, symbol: token.symbol });
   return {
     address: token.address,
     name: token.name,
@@ -118,7 +119,7 @@ function mapToken(token: ApiToken, index = 0): MarketToken | null {
     totalSupply: numberOrUndefined(token.totalSupply ?? token.total_supply),
     holders: numberOrUndefined(token.holder ?? token.holderCount ?? token.holder_count ?? token.holders),
     liquidity: numberOrUndefined(token.liquidity),
-    verified: identity.verified,
+    providerVerification: providerVerification(token),
     impersonates: identity.impersonates,
     unstableMarketCap: marketCap.unstable,
     createdAt: timestampOrUndefined(token.creationTime ?? token.createdAt),

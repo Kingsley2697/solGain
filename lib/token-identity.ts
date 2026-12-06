@@ -1,5 +1,5 @@
-type TokenIdentityInput = { address: string; symbol: string; providerVerified?: boolean };
-export type TokenIdentity = { verified: boolean; impersonates?: string };
+type TokenIdentityInput = { address: string; symbol: string };
+export type TokenIdentity = { impersonates?: string };
 
 // Ticker matches are not identity checks. Only a matching, allowlisted mint is.
 const protectedSymbols: Record<string, { name: string; officialMints: readonly string[] }> = {
@@ -12,8 +12,12 @@ const protectedSymbols: Record<string, { name: string; officialMints: readonly s
   XRP: { name: "XRP", officialMints: [] },
 };
 
-export function getTokenIdentity({ address, symbol, providerVerified }: TokenIdentityInput): TokenIdentity {
+export function getTokenIdentity({ address, symbol }: TokenIdentityInput): TokenIdentity {
   const claimed = protectedSymbols[symbol.trim().toUpperCase()];
-  if (!claimed) return { verified: providerVerified === true };
-  return claimed.officialMints.includes(address) ? { verified: true } : { verified: false, impersonates: claimed.name };
+  if (!claimed || claimed.officialMints.includes(address)) return {};
+  return { impersonates: claimed.name };
+}
+
+export function getOfficialTokenMint(symbol: string): string | null {
+  return protectedSymbols[symbol.trim().toUpperCase()]?.officialMints[0] ?? null;
 }
