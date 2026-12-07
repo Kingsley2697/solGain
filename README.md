@@ -20,6 +20,7 @@ Open `http://localhost:3000`.
 ```env
 BIRDEYE_API_KEY=
 HELIUS_API_KEY=
+ALCHEMY_API_KEY=
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SECRET_KEY=
@@ -30,7 +31,7 @@ COINGECKO_DEMO_API_KEY=
 NEXT_PUBLIC_SITE_URL=
 ```
 
-Only the Supabase URL is browser-visible. `SUPABASE_SECRET_KEY`, `WALLET_AUTH_SECRET`, Birdeye, Helius, Jupiter, and CoinGecko keys stay server-only behind same-origin, rate-limited API routes. Never place a server secret in any `NEXT_PUBLIC_` value. `COINGECKO_PRO_API_KEY` is preferred and `COINGECKO_DEMO_API_KEY` is optional. Generate `WALLET_AUTH_SECRET` with `openssl rand -base64 48`. Copy `.env.example` to `.env.local` and populate the values for a new environment.
+Only the Supabase URL is browser-visible. `SUPABASE_SECRET_KEY`, `WALLET_AUTH_SECRET`, Birdeye, Helius, Alchemy, Jupiter, and CoinGecko keys stay server-only behind same-origin, rate-limited API routes. Never place a server secret in any `NEXT_PUBLIC_` value. Server-side Solana RPC requests try Helius, then Alchemy, then configured and public endpoints. `COINGECKO_PRO_API_KEY` is preferred and `COINGECKO_DEMO_API_KEY` is optional. Generate `WALLET_AUTH_SECRET` with `openssl rand -base64 48`. Copy `.env.example` to `.env.local` and populate the values for a new environment.
 
 ## Execution-Quality & Slippage Cost Analyzer
 

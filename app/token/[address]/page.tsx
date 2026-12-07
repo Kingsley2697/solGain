@@ -14,8 +14,10 @@ import { WatchlistButton } from "@/components/watchlist-button";
 import { MobileDock } from "@/components/mobile-dock";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { setActiveToken } from "@/lib/active-token";
-import { getOfficialTokenMint, normalizeNativeSolAddress } from "@/lib/token-identity";
-import { getPriceImpactPercent } from "@/lib/jupiter-quote";
+import { isNativeSolAddress } from "@/lib/token-identity";
+import { getTokenVerificationState } from "@/lib/token-verification";
+import { classifyTokenRisk } from "@/lib/token-risk";
+import { getEstimatedPriceImpactPercent, getPriceImpactPercent } from "@/lib/jupiter-quote";
 import PriceChart from "./PriceChart";
 import { TokenSearchModal } from "./TokenSearchModal";
 import { PoolAudit } from "@/components/pool-audit";
@@ -96,7 +98,7 @@ const defaultTargets = (price: number): TargetDraft[] => [
   { id: "tp3", price: String(price * 2.2), allocation: "25" },
 ];
 
-function TradePanel({ token, risk, riskUnavailable, solUsd, verificationAcknowledgementRequired, verificationAcknowledged, onExitOrdersChange }: { token: MarketToken; risk: TokenRisk | null; riskUnavailable: boolean; solUsd: number | null; verificationAcknowledgementRequired: boolean; verificationAcknowledged: boolean; onExitOrdersChange: (orders: ExitOrder[]) => void }) {
+function TradePanel({ token, risk, riskUnavailable, solUsd, poolTvl, onPoolTvlChange, verificationAcknowledgementRequired, verificationAcknowledged, onExitOrdersChange }: { token: MarketToken; risk: TokenRisk | null; riskUnavailable: boolean; solUsd: number | null; poolTvl: number | null; onPoolTvlChange: (value: number | null) => void; verificationAcknowledgementRequired: boolean; verificationAcknowledged: boolean; onExitOrdersChange: (orders: ExitOrder[]) => void }) {
   const { publicKey, signTransaction, connect } = useSolanaWallet();
   const [side, setSide] = useState<TradeSide>("Buy");
   const [amount, setAmount] = useState("");
@@ -144,6 +146,8 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, verificationAcknowle
   }, [onExitOrdersChange, publicKey, token.address]);
   const clear = () => { setQuote(null); setSwapOrder(null); setSimulation(null); setAcknowledledged(false); setSignature(""); setQuotedAt(null); };
   const tokenDecimals = token.address === SOL_MINT ? 9 : risk?.decimals;
+  const verificationState = getTokenVerificationState(token, risk);
+  const riskClassification = classifyTokenRisk(risk, { verifiedToken: verificationState.verified, poolTvlUsd: poolTvl });
   const inputDecimals = side === "Buy" ? 9 : tokenDecimals ?? 0;
   const outputDecimals = side === "Buy" ? tokenDecimals : 9;
   const quoteInputSnapshot = `${token.address}:${side}:${amount}:${inputDecimals}:${slippage}`;
@@ -160,21 +164,35 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, verificationAcknowle
   const outputAmountExact = reviewQuote && outputDecimals !== undefined ? formatTokenAmount(reviewQuote.outAmount, outputDecimals) : null;
   const feeMint = reviewQuote?.feeMint ?? reviewQuote?.platformFee?.feeMint;
   const minimumOutput = reviewQuote && outputDecimals !== undefined ? formatTokenAmount(minimumAmount(reviewQuote.outAmount, slippage), outputDecimals) : null;
-  const priceImpact = getPriceImpactPercent(reviewQuote?.priceImpactPct);
+  const providerPriceImpact = getPriceImpactPercent(reviewQuote?.priceImpactPct);
+  const quoteInputAmount = reviewQuote ? Number(reviewQuote.inAmount) / 10 ** inputDecimals : 0;
+  const quoteOutputValueUsd = outputAmount !== null
+    ? outputAmount * (side === "Buy" ? token.price : solUsd ?? 0)
+    : 0;
+  const quoteInputValueUsd = side === "Buy" ? quoteInputAmount * (solUsd ?? 0) : quoteInputAmount * token.price;
+  const quoteOrderSizeUsd = Number.isFinite(quoteInputValueUsd) && quoteInputValueUsd > 0 ? quoteInputValueUsd : quoteOutputValueUsd;
+  const hasValidQuoteOutput = Boolean(reviewQuote && /^\d+$/.test(reviewQuote.outAmount) && BigInt(reviewQuote.outAmount) > BigInt(0));
+  const liquidityForImpact = poolTvl !== null && poolTvl > 0 ? poolTvl : token.liquidity ?? null;
+  const estimatedPriceImpact = providerPriceImpact === null && hasValidQuoteOutput
+    ? getEstimatedPriceImpactPercent(quoteOrderSizeUsd, liquidityForImpact)
+    : null;
+  const priceImpact = providerPriceImpact ?? estimatedPriceImpact;
+  const priceImpactEstimated = providerPriceImpact === null && estimatedPriceImpact !== null;
   const quoteFresh = quotedAt !== null && quoteAge < quoteTtlMs;
-  const orderSizeUsd = side === "Buy" ? Number(amount) * (solUsd ?? 0) : Number(amount) * token.price;
+  const requestedOrderSizeUsd = side === "Buy" ? Number(amount) * (solUsd ?? 0) : Number(amount) * token.price;
+  const orderSizeUsd = Number.isFinite(quoteOrderSizeUsd) && quoteOrderSizeUsd > 0 ? quoteOrderSizeUsd : requestedOrderSizeUsd;
   const buyBlockedByVerification = side === "Buy" && verificationAcknowledgementRequired && !verificationAcknowledged;
   const tokenIsNew = token.createdAt !== undefined && token.createdAt <= Date.now() && Date.now() - token.createdAt < 7 * 24 * 60 * 60 * 1000;
   const warnings = [
     ...(riskUnavailable ? ["Risk scan is unavailable. Verify this token independently before trading."] : []),
     ...(tokenIsNew ? [`This token was created ${relativeAge(token.createdAt!)}. Newly created tokens can be especially volatile.`] : []),
-    ...(risk?.score !== null && risk?.score !== undefined && risk.score < 40 ? ["RugCheck reports a high-risk score."] : []),
+    ...(riskClassification.level === "high" ? ["On-chain authority, holder concentration, or liquidity signals classify this token as high risk."] : []),
     ...(risk?.mintAuthorityDisabled === false ? ["Mint authority is active."] : []),
     ...(risk?.freezeAuthorityDisabled === false ? ["Freeze authority is active."] : []),
     ...(risk?.topHolderPct !== undefined && risk.topHolderPct >= 10 ? ["One holder controls 10% or more of supply."] : []),
     ...(risk?.topTenPct !== undefined && risk.topTenPct >= 50 ? ["The top ten holders control 50% or more of supply."] : []),
     ...(token.liquidity !== undefined && token.liquidity < 100_000 ? ["Liquidity is below $100k; price movement can be sharp."] : []),
-    ...(priceImpact !== null && priceImpact >= 1 ? [`Route price impact is ${priceImpact.toFixed(2)}%.`] : []),
+    ...(priceImpact !== null && priceImpact >= 1 ? [`${priceImpactEstimated ? "Estimated pool" : "Route"} price impact is ${priceImpact.toFixed(2)}%.`] : []),
   ];
   const requestQuote = useCallback(async () => {
     setMessage("");
@@ -374,19 +392,19 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, verificationAcknowle
     <div className="amount-label output-label"><span>You receive</span><button type="button" className="estimate" onClick={() => void requestQuote()} disabled={quoting}>{quoting ? "LOADING QUOTE..." : "REQUEST A QUOTE"}</button></div>
     <div className="output-box"><strong>{outputAmount === null ? "—" : outputAmount.toLocaleString("en-US", { maximumFractionDigits: 9 })}</strong><span>{side === "Buy" ? token.symbol : "SOL"}</span></div>
     <div className="slippage-row"><span>Slippage tolerance</span><div>{[50, 100, 300].map(value => <button key={value} className={slippage === value ? "selected" : ""} onClick={() => { setSlippage(value); clear(); }}>{value / 100}%</button>)}</div></div>
-    <div className="quote-details"><span>Price impact <strong className={priceImpact !== null && priceImpact > .05 ? "negative" : "positive"}>{priceImpact === null ? "Unavailable" : priceImpact.toFixed(2) + "%"}</strong></span><span>Slippage <strong>{(slippage / 100).toFixed(2)}%</strong></span></div>
+    <div className="quote-details"><span>Price impact <strong className={priceImpact !== null && priceImpact > .05 ? "negative" : "positive"}>{priceImpact === null ? "Unavailable" : `${priceImpactEstimated ? "Est. " : ""}${priceImpact.toFixed(2)}%`}</strong></span><span>Slippage <strong>{(slippage / 100).toFixed(2)}%</strong></span></div>
     {quote && <div className="trade-review trade-review-live" role="status">
       <strong>Live pre-sign review</strong>
       <span>Exact input <b>{inputAmountExact} {side === "Buy" ? "SOL" : token.symbol}</b></span>
       <span>Expected output <b>{outputAmountExact ?? "Unavailable"} {side === "Buy" ? token.symbol : "SOL"}</b></span>
       <span>Minimum received <b>{minimumOutput ?? "Unavailable"} {side === "Buy" ? token.symbol : "SOL"}</b></span>
-      <span>Price impact <b className={priceImpact !== null && priceImpact >= 1 ? "negative" : "positive"}>{priceImpact === null ? "Unavailable" : `${priceImpact.toFixed(2)}%`}</b></span>
+      <span>Price impact <b className={priceImpact !== null && priceImpact >= 1 ? "negative" : "positive"}>{priceImpact === null ? "Unavailable" : `${priceImpactEstimated ? "Estimated · " : ""}${priceImpact.toFixed(2)}%`}</b></span>
       <span>Jupiter route <b>{quote.router ?? "Jupiter aggregator"}</b></span>
       <span className="fee-mint-row whitespace-nowrap">Fee asset <b>{feeMint === SOL_MINT ? "Wrapped SOL" : feeMint ? short(feeMint) : "None reported"}</b></span>
-      <span>Token verification <b className={token.impersonates || token.providerVerification === "unverified" ? "negative" : token.providerVerification === "verified" || token.providerVerification === "native" ? "positive" : "unknown-verification"}>{token.impersonates ? "Impersonator" : token.providerVerification === "native" ? "Native SOL — N/A" : token.providerVerification === "verified" ? "Verified" : token.providerVerification === "unverified" ? "Unverified" : "Unknown"}</b></span>
-      <span>Mint authority <b>{token.providerVerification === "native" ? "Not applicable" : authorityStatus(risk?.mintAuthorityDisabled, risk)}</b></span>
-      <span>Freeze authority <b>{token.providerVerification === "native" ? "Not applicable" : authorityStatus(risk?.freezeAuthorityDisabled, risk)}</b></span>
-      <span>Liquidity lock <b>{token.providerVerification === "native" ? "Not applicable" : liquidityStatus(risk)}</b></span>
+      <span>Token verification <b className={verificationState.verified ? "positive" : verificationState.status === "impersonator" ? "negative" : "unknown-verification"}>{verificationState.label}</b></span>
+      <span>Mint authority <b>{isNativeSolAddress(token.address) ? "Not applicable" : authorityStatus(risk?.mintAuthorityDisabled, risk)}</b></span>
+      <span>Freeze authority <b>{isNativeSolAddress(token.address) ? "Not applicable" : authorityStatus(risk?.freezeAuthorityDisabled, risk)}</b></span>
+      <span>Liquidity lock <b>{isNativeSolAddress(token.address) ? "Not applicable" : liquidityStatus(risk)}</b></span>
       <span>Simulation <b className={!publicKey || !signTransaction ? "simulation-muted" : simulationStatus === "ready" ? "positive" : simulationStatus === "unavailable" || simulationStatus === "failed" ? "negative" : "simulation-muted"}>
         {!publicKey ? "Connect wallet to simulate" : !signTransaction ? "Wallet cannot sign transactions" : simulationStatus === "ready"
           ? `Ready${simulation?.unitsConsumed != null ? " · " + simulation.unitsConsumed.toLocaleString() + " units" : ""}`
@@ -398,7 +416,7 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, verificationAcknowle
       {simulation?.diagnostics?.rpcAttempts && simulation.diagnostics.rpcAttempts.length > 0 && <details><summary>RPC attempts</summary><ul>{simulation.diagnostics.rpcAttempts.map((attempt, index) => <li key={`${attempt.endpoint}-${index}`}>{attempt.endpoint}: {attempt.code}</li>)}</ul></details>}
       {simulation?.error && simulation.error !== simulation.diagnostics?.message && <details><summary>Simulation program details</summary><pre>{[simulation.error, ...simulation.logs].join("\n")}</pre></details>}
     </div>}
-    <PoolAudit tokenAddress={token.address} orderSizeUsd={Number.isFinite(orderSizeUsd) ? orderSizeUsd : 0} />
+    <PoolAudit tokenAddress={token.address} orderSizeUsd={Number.isFinite(orderSizeUsd) ? orderSizeUsd : 0} onPoolTvlChange={onPoolTvlChange} />
     {warnings.length > 0 && <div className="trade-warnings" role="alert"><strong>Trade warning</strong>{warnings.map(warning => <span key={warning}>{warning}</span>)}</div>}
     {swapOrder && simulation?.ok && <label className="trade-acknowledgement"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledledged(event.target.checked)} /> I reviewed the output, fees, simulation, and risk warnings.</label>}
     {!swapOrder && <button className={"swap-button preview-action " + side.toLowerCase()} onClick={() => { if (!quote) void requestQuote(); else void prepareSwap(); }} disabled={buyBlockedByVerification || busy || quoting || Boolean(publicKey && simulationStatus === "checking")}>{quoting ? "Fetching live quote..." : busy ? "Preparing Jupiter route..." : quote ? <><Wallet size={15} />{!publicKey ? "Connect wallet to simulate" : simulationStatus === "unavailable" ? "Retry simulation" : "Checking simulation..."}</> : "Request a quote"}</button>}
@@ -407,17 +425,19 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, verificationAcknowle
   </section>;
 }
 
-function SafetyPanel({ risk, unavailable, unavailableReason }: { risk: TokenRisk | null; unavailable: boolean; unavailableReason: string }) {
-  if (!risk) return <section className="safety-panel"><div className="panel-title"><strong>Rug checker</strong><span className="demo-chip">{unavailable ? "UNAVAILABLE" : "SCANNING"}</span></div><p className="risk-note">{unavailable ? unavailableReason || "Safety data could not be verified. Do not treat this token as screened." : "Checking mint, liquidity, and holder data…"}</p></section>;
-  if (risk.assetKind === "native") return <section className="safety-panel"><div className="panel-title"><strong>Asset safety</strong><span className="demo-chip">NATIVE ASSET</span></div><div className="safety-list"><div><span>Mint authority</span><strong className="safe"><Check size={12} />Not applicable</strong></div><div><span>Freeze authority</span><strong className="safe"><Check size={12} />Not applicable</strong></div><div><span>Liquidity lock</span><strong className="safe"><Check size={12} />Not applicable</strong></div></div><p className="risk-note">Native SOL is protocol-native, not an SPL token mint. Token authority and LP-lock checks do not apply.</p></section>;
+function SafetyPanel({ token, risk, unavailable, unavailableReason, poolTvl }: { token: MarketToken; risk: TokenRisk | null; unavailable: boolean; unavailableReason: string; poolTvl: number | null }) {
+  const verification = getTokenVerificationState(token, risk);
+  if (isNativeSolAddress(token.address)) return <section className="safety-panel"><div className="panel-title"><strong>Asset safety</strong><span className="demo-chip">NATIVE ASSET</span></div><div className="safety-list"><div><span>Token verification</span><strong className="safe"><Check size={12} />{verification.label}</strong></div><div><span>Mint authority</span><strong className="safe"><Check size={12} />Not applicable</strong></div><div><span>Freeze authority</span><strong className="safe"><Check size={12} />Not applicable</strong></div><div><span>Liquidity lock</span><strong className="safe"><Check size={12} />Not applicable</strong></div></div><p className="risk-note">Native SOL is protocol-native, not an SPL token mint. Token authority and LP-lock checks do not apply.</p></section>;
+  if (!risk) return <section className="safety-panel"><div className="panel-title"><strong>Rug checker</strong><span className="demo-chip">{unavailable ? "UNAVAILABLE" : "SCANNING"}</span></div><div className="safety-list"><div><span>Token verification</span><strong className={verification.verified ? "safe" : "unknown"}>{verification.label}</strong></div></div><p className="risk-note">{unavailable ? unavailableReason || "Safety data could not be verified. Do not treat this token as screened." : "Checking mint, liquidity, and holder data…"}</p></section>;
   const percentage = (value: number | undefined) => value === undefined ? "Unknown" : `${value.toFixed(1)}%`;
   const lockStatus = liquidityStatus(risk);
   const checks = [["Liquidity locked", lockStatus, risk.liquidityLocked], ["Mint authority disabled", authorityStatus(risk.mintAuthorityDisabled, risk), risk.mintAuthorityDisabled], ["Freeze authority disabled", authorityStatus(risk.freezeAuthorityDisabled, risk), risk.freezeAuthorityDisabled], ["Top holder", percentage(risk.topHolderPct), risk.topHolderPct === undefined ? undefined : risk.topHolderPct < 10], ["Top 10 holders", percentage(risk.topTenPct), risk.topTenPct === undefined ? undefined : risk.topTenPct < 30]] as const;
   const hasScore = risk.score !== null;
-  const score = risk.score ?? 0;
+  const classification = classifyTokenRisk(risk, { verifiedToken: verification.verified, poolTvlUsd: poolTvl });
+  const scoreTone = classification.level === "high" ? "bad" : classification.level === "low" ? "good" : "medium";
   const sourceLabel = risk.scanStatus === "mint-only" ? "MINT DATA ONLY" : risk.scanStatus === "report-only" ? "RUGCHECK DATA ONLY" : "RUGCHECK SCAN";
   const sourceDetail = hasScore ? "RugCheck + Solana mint data" : risk.scanStatus === "mint-only" ? "Solana mint data; RugCheck unavailable" : risk.scanStatus === "report-only" ? "RugCheck data; Solana authority lookup unavailable" : "RugCheck did not provide a normalized score";
-  return <section className="safety-panel"><div className="panel-title"><strong>Rug checker</strong><span className="demo-chip">{sourceLabel}</span></div><div className="safety-score"><div className={"score-ring " + (!hasScore ? "medium" : score >= 70 ? "good" : score >= 40 ? "medium" : "bad")}><strong>{hasScore ? score : "—"}</strong><small>{hasScore ? "/100" : "N/A"}</small></div><div><strong>{!hasScore ? "Score unavailable" : score >= 70 ? "Lower risk" : score >= 40 ? "Moderate risk" : "High risk"}</strong><span>{sourceDetail}</span></div></div><div className="safety-list">{checks.map(([label, value, good]) => <div key={label}><span>{label}</span><strong className={good ? "safe" : "unknown"}>{good ? <Check size={12} /> : <ShieldAlert size={12} />}{value}</strong></div>)}</div>{risk.diagnostics?.authority && <p className="risk-note">{risk.diagnostics.authority.message}</p>}{risk.diagnostics?.liquidity && <p className="risk-note">{risk.diagnostics.liquidity.message}</p>}{unavailable && <p className="risk-note">Refresh failed: {unavailableReason || "Safety data could not be refreshed."} Previously loaded data is shown.</p>}<p className="risk-note">This is a signal, not an audit or investment advice.</p></section>;
+  return <section className="safety-panel"><div className="panel-title"><strong>Rug checker</strong><span className="demo-chip">{sourceLabel}</span></div><div className="safety-score"><div className={"score-ring " + scoreTone}><strong>{hasScore ? risk.score : "—"}</strong><small>{hasScore ? "/100" : "N/A"}</small></div><div><strong>{classification.label}</strong><span>{sourceDetail}</span></div></div><div className="safety-list"><div><span>Token verification</span><strong className={verification.verified ? "safe" : "unknown"}>{verification.label}</strong></div>{checks.map(([label, value, good]) => <div key={label}><span>{label}</span><strong className={good ? "safe" : "unknown"}>{good ? <Check size={12} /> : <ShieldAlert size={12} />}{value}</strong></div>)}</div>{risk.diagnostics?.authority && <p className="risk-note">{risk.diagnostics.authority.message}</p>}{risk.diagnostics?.liquidity && <p className="risk-note">{risk.diagnostics.liquidity.message}</p>}{unavailable && <p className="risk-note">Refresh failed: {unavailableReason || "Safety data could not be refreshed."} Previously loaded data is shown.</p>}<p className="risk-note">This is a signal, not an audit or investment advice.</p></section>;
 }
 
 function VerificationBanner({ token, risk, acknowledgementRequired, acknowledged, acknowledgementError, onAcknowledgementChange, onCopy, copyLabel }: {
@@ -430,40 +450,49 @@ function VerificationBanner({ token, risk, acknowledgementRequired, acknowledged
   onCopy: () => void;
   copyLabel: string;
 }) {
-  const isImpersonator = Boolean(token.impersonates);
-  const isNative = !isImpersonator && token.providerVerification === "native";
-  const isVerified = !isImpersonator && token.providerVerification === "verified";
-  const isUnverified = !isImpersonator && token.providerVerification === "unverified";
+  const verification = getTokenVerificationState(token, risk);
+  const isImpersonator = verification.status === "impersonator";
+  const isNative = isNativeSolAddress(token.address);
+  const isVerified = verification.verified && !isNative;
+  const isUnverified = verification.status === "unverified";
+  const communityChecksLoaded = verification.status === "unverified_checks_loaded";
+  const hasRiskDetails = Boolean(risk && (risk.mintAuthorityDisabled !== undefined || risk.freezeAuthorityDisabled !== undefined || risk.topHolderPct !== undefined || risk.topTenPct !== undefined || risk.liquidityLocked !== undefined || risk.liquidityLockedPct !== undefined));
   const variant = isImpersonator ? "impersonator" : isNative ? "native" : isVerified ? "verified" : isUnverified ? "unverified" : "unknown";
   const title = isImpersonator
     ? `Impersonator Warning — This is NOT Real ${token.impersonates}`
     : isNative
-      ? "Native SOL — Not Applicable"
+      ? "Verified Token"
       : isVerified
       ? "Verified Token"
+      : communityChecksLoaded
+        ? "Unverified Community Token"
       : isUnverified
         ? "Unverified Token — High Risk"
         : "Unknown Token — Not Verified";
   const body = isImpersonator
     ? `This token uses the name and ticker of ${token.impersonates}, but its contract address does not match the official ${token.impersonates} contract. This is NOT the real ${token.impersonates} token. Impersonator tokens are commonly used to mislead traders.`
     : isNative
-      ? "This is native SOL represented by the canonical wrapped-SOL mint for routing. SPL-token authority, freeze, and liquidity-lock checks do not apply."
+      ? "Native SOL is a protocol asset. Token authority and liquidity-lock checks do not apply."
       : isVerified
       ? "This token's contract has been verified by Birdeye / Jupiter. Verification reduces risk, but does not guarantee safety. Always trade responsibly."
+      : communityChecksLoaded
+        ? "— Not on official allowlists. Review on-chain authority and liquidity metrics below before trading."
       : isUnverified
         ? "This token failed verification checks. It may have an active mint authority, freeze authority, unlocked liquidity, or concentrated holders. High risk of rug pull or inability to sell."
         : "SolGain could not verify this token's contract, team, or liquidity status. This does not mean it is a scam, but it has not passed verification checks.";
   const acknowledgementText = isImpersonator
     ? `I understand this is NOT the real ${token.impersonates}. I am trading an impersonator token at my own risk and I could lose all funds.`
+    : communityChecksLoaded
+      ? "I understand this community token is not verified. I am trading at my own risk and I could lose all funds."
     : isUnverified
       ? "I understand this token is Unverified and high risk. I am trading at my own risk and I could lose all funds."
       : "I understand this token is Unknown and not verified. I am trading at my own risk and I could lose all funds.";
-  const officialMint = getOfficialTokenMint(token.symbol);
   const copyText = copyLabel === "Copied" || copyLabel === "Copy failed" ? copyLabel : "Copy";
 
-  return <section className={`token-verification-banner token-verification-${variant}`} role={isVerified || isNative || variant === "unknown" ? "status" : "alert"} aria-labelledby="token-verification-title">
+  const isTrustedDisplay = isVerified || isNative;
+  return <section className={`token-verification-banner token-verification-${isTrustedDisplay ? "verified" : variant}`} role={isTrustedDisplay || variant === "unknown" ? "status" : "alert"} aria-labelledby="token-verification-title">
     <div className="verification-banner-heading">
-      <span className="verification-banner-icon">{isVerified || isNative ? <Check size={18} /> : <ShieldAlert size={18} />}</span>
+      <span className="verification-banner-icon">{isTrustedDisplay ? <Check size={18} /> : <ShieldAlert size={18} />}</span>
       <div>
         <h2 id="token-verification-title">{title}</h2>
         <p>{body}</p>
@@ -472,7 +501,7 @@ function VerificationBanner({ token, risk, acknowledgementRequired, acknowledged
     <div className="verification-details">
       {isImpersonator ? <>
         <div className="verification-detail"><span>This Token:</span><code>{token.address}</code><button type="button" onClick={onCopy} aria-label="Copy this token address"><Copy size={12} />{copyText}</button></div>
-        <div className="verification-detail"><span>Official {token.impersonates}:</span><code>{officialMint ?? "Not a Solana token"}</code></div>
+        <div className="verification-detail"><span>Official {token.impersonates}:</span><code>{token.officialMint ?? "Not available"}</code></div>
       </> : isNative ? <>
         <div className="verification-detail"><span>Asset:</span><strong>Native SOL</strong></div>
         <div className="verification-detail"><span>Mint Authority:</span><strong>Not applicable</strong></div>
@@ -480,11 +509,12 @@ function VerificationBanner({ token, risk, acknowledgementRequired, acknowledged
         <div className="verification-detail"><span>Liquidity Lock:</span><strong>Not applicable</strong></div>
       </> : <>
         <div className="verification-detail"><span>Contract:</span><code>{token.address}</code><button type="button" onClick={onCopy} aria-label="Copy contract address"><Copy size={12} />{copyText}</button></div>
-        {isUnverified || risk ? <>
-          <div className="verification-detail"><span>Mint Authority:</span><strong>{authorityStatus(risk?.mintAuthorityDisabled, risk)}</strong></div>
-          <div className="verification-detail"><span>Freeze Authority:</span><strong>{authorityStatus(risk?.freezeAuthorityDisabled, risk)}</strong></div>
+        {hasRiskDetails ? <>
+          {risk?.mintAuthorityDisabled !== undefined && <div className="verification-detail"><span>Mint Authority:</span><strong>{authorityStatus(risk.mintAuthorityDisabled, risk)}</strong></div>}
+          {risk?.freezeAuthorityDisabled !== undefined && <div className="verification-detail"><span>Freeze Authority:</span><strong>{authorityStatus(risk.freezeAuthorityDisabled, risk)}</strong></div>}
+          {risk?.topHolderPct !== undefined && <div className="verification-detail"><span>Top Holder:</span><strong>{risk.topHolderPct.toFixed(1)}%</strong></div>}
           {risk?.topTenPct !== undefined && <div className="verification-detail"><span>Top 10 Holders:</span><strong>{risk.topTenPct.toFixed(1)}%</strong></div>}
-          <div className="verification-detail"><span>Liquidity Lock:</span><strong>{liquidityStatus(risk)}</strong></div>
+          {risk?.liquidityLocked !== undefined && risk.liquidityLockedPct !== undefined && <div className="verification-detail"><span>Liquidity Lock:</span><strong>{liquidityStatus(risk)}</strong></div>}
         </> : <>
           <div className="verification-detail"><span>Mint Authority:</span><strong>Unknown</strong></div>
           <div className="verification-detail"><span>Freeze Authority:</span><strong>Unknown</strong></div>
@@ -508,6 +538,7 @@ export default function TokenPage() {
   const [riskAcknowledgement, setRiskAcknowledgement] = useState<{ address: string; acknowledged: boolean }>({ address: "", acknowledged: false });
   const [riskAcknowledgementError, setRiskAcknowledgementError] = useState("");
   const [quoteCurrency, setQuoteCurrency] = useState<"USD" | "SOL">("USD");
+  const [poolTvl, setPoolTvl] = useState<number | null>(null);
   const [solUsd, setSolUsd] = useState<number | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [alertOpen, setAlertOpen] = useState(false);
@@ -517,7 +548,7 @@ export default function TokenPage() {
   const tokenAddress = token?.address;
   const marketRequestInFlight = useRef(false);
   const handleExitOrdersChange = useCallback((orders: ExitOrder[]) => setExitOrders(orders), []);
-  useEffect(() => { setActiveToken(normalizeNativeSolAddress(address)); }, [address]);
+  useEffect(() => { setActiveToken(address); setPoolTvl(null); }, [address]);
   useEffect(() => {
     let active = true;
     const load = async (initial: boolean) => {
@@ -574,7 +605,7 @@ export default function TokenPage() {
   if (!token && loading) return <main className="token-loading"><ThemeToggle /><div className="loading-mark" /><strong>Loading token market</strong><span>Checking live market data</span><Link href="/">Back to markets</Link></main>;
   if (!token) return <main className="token-loading"><ThemeToggle /><ShieldAlert size={26} /><strong>Token market unavailable</strong><span>This address could not be resolved to a tradeable Solana token.</span><Link href="/">Back to markets</Link></main>;
   const up = token.change >= 0;
-  const verificationAcknowledgementRequired = Boolean(token.impersonates) || (token.providerVerification !== "verified" && token.providerVerification !== "native");
+  const verificationAcknowledgementRequired = getTokenVerificationState(token, risk).requiresAcknowledgement;
   const verificationAcknowledged = riskAcknowledgement.address === token.address && riskAcknowledgement.acknowledged;
   const displayPrice = quoteCurrency === "SOL" && solUsd ? token.price / solUsd : token.price;
   const formattedPrice = displayPrice < .01 ? displayPrice.toPrecision(4) : displayPrice.toLocaleString("en-US", { maximumFractionDigits: 6 });
@@ -652,10 +683,10 @@ export default function TokenPage() {
               <button className={tradingMode === "strategy" ? "selected" : ""} onClick={() => setTradingMode("strategy")}><strong>Target / DCA</strong><small>Automate later with a limited Jupiter-managed deposit.</small></button>
             </div>
           </section>
-          <div hidden={tradingMode !== "instant"}><TradePanel token={token} risk={risk} riskUnavailable={riskUnavailable} solUsd={solUsd} verificationAcknowledgementRequired={verificationAcknowledgementRequired} verificationAcknowledged={verificationAcknowledged} onExitOrdersChange={handleExitOrdersChange} /></div>
+          <div hidden={tradingMode !== "instant"}><TradePanel token={token} risk={risk} riskUnavailable={riskUnavailable} solUsd={solUsd} poolTvl={poolTvl} onPoolTvlChange={setPoolTvl} verificationAcknowledgementRequired={verificationAcknowledgementRequired} verificationAcknowledged={verificationAcknowledged} onExitOrdersChange={handleExitOrdersChange} /></div>
           {tradingMode === "strategy" && <TriggerStrategy token={token} decimals={risk?.decimals} verificationAcknowledgementRequired={verificationAcknowledgementRequired} verificationAcknowledged={verificationAcknowledged} />}
           <TokenAlerts token={token} />
-          <div id="info"><SafetyPanel risk={risk} unavailable={riskUnavailable} unavailableReason={riskUnavailableReason} /></div>
+          <div id="info"><SafetyPanel token={token} risk={risk} unavailable={riskUnavailable} unavailableReason={riskUnavailableReason} poolTvl={poolTvl} /></div>
           <div className="sidebar-link"><span>Trade at your own risk</span><a href={"https://birdeye.so/token/" + token.address + "?chain=solana"} target="_blank" rel="noreferrer">View on Birdeye <ArrowLeft size={12} /></a></div>
         </aside>
       </div>

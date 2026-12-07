@@ -35,6 +35,11 @@ export function getPriceImpactPercent(value: string | undefined) {
   return Number.isFinite(ratio) && ratio >= 0 && ratio <= 1 ? ratio * 100 : null;
 }
 
+export function getEstimatedPriceImpactPercent(orderValueUsd: number, poolTvlUsd: number | null | undefined) {
+  if (!Number.isFinite(orderValueUsd) || orderValueUsd <= 0 || typeof poolTvlUsd !== "number" || !Number.isFinite(poolTvlUsd) || poolTvlUsd <= 0) return null;
+  return orderValueUsd / poolTvlUsd * 100;
+}
+
 export function normalizeJupiterQuote(payload: unknown) {
   if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return payload;
   const quote = { ...(payload as Record<string, unknown>) };

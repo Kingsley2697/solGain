@@ -1,4 +1,7 @@
 /** Server-only CoinGecko / GeckoTerminal access. Do not import this module in client components. */
+import { getSolanaRpcUrls } from "@/lib/solana-rpc";
+import { NATIVE_SOL_MINT } from "@/lib/token-identity";
+
 export type DataSource = "coingecko-pro" | "coingecko-demo" | "geckoterminal";
 
 type ApiResult<T> = { data: T; source: DataSource };
@@ -117,16 +120,9 @@ type RpcSignature = { signature?: string; blockTime?: number | null };
 type RpcTokenBalance = { accountIndex?: number; mint?: string; owner?: string; uiTokenAmount?: { amount?: string; decimals?: number } };
 type RpcTransaction = { blockTime?: number | null; meta?: { err?: unknown; fee?: number; preBalances?: number[]; postBalances?: number[]; preTokenBalances?: RpcTokenBalance[]; postTokenBalances?: RpcTokenBalance[] }; transaction?: { message?: { accountKeys?: Array<{ pubkey?: string } | string> } } };
 
-function rpcUrls() {
-  const helius = process.env.HELIUS_API_KEY ? `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(process.env.HELIUS_API_KEY)}` : "";
-  const configured = [process.env.SOLANA_RPC_ENDPOINT, process.env.SOLANA_RPC_FALLBACK_URLS]
-    .filter((value): value is string => Boolean(value)).flatMap(value => value.split(","));
-  return [...new Set([helius, ...configured, "https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com"].filter(Boolean))];
-}
-
 async function rpcRequest<T>(method: string, params: unknown[]): Promise<T> {
   let lastError: unknown;
-  for (const url of rpcUrls()) {
+  for (const url of getSolanaRpcUrls()) {
     try {
       const response = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), cache: "no-store", signal: AbortSignal.timeout(5_000) });
       const json = await response.json().catch(() => ({})) as { result?: T; error?: { message?: string } };
@@ -187,11 +183,11 @@ async function rpcFallbackTrades(wallet: string, tokenAddress: string, solPriceU
     const signature = row.signature;
     if (!signature) return [];
     const tokenAmount = tokenDelta(transaction, wallet, tokenAddress);
-    const wrappedSolAmount = tokenDelta(transaction, wallet, "So11111111111111111111111111111111111111112");
+    const wrappedSolAmount = tokenDelta(transaction, wallet, NATIVE_SOL_MINT);
     const nativeAmount = nativeSolDelta(transaction, wallet);
     const solAmount = Math.abs(wrappedSolAmount) >= Math.abs(nativeAmount) ? wrappedSolAmount : nativeAmount;
     let fillPriceUsd: number | null = null;
-    if (tokenAddress === "So11111111111111111111111111111111111111112") {
+    if (tokenAddress === NATIVE_SOL_MINT) {
       const counterpart = largestCounterTokenDelta(transaction, wallet, tokenAddress);
       if (!tokenAmount || !counterpart || tokenAmount * counterpart.amount >= 0) return [];
       const counterpartPriceUsd = await getSolanaPoolAudit(counterpart.mint).then(audit => audit.referencePriceUsd).catch(() => null);
@@ -209,7 +205,7 @@ async function rpcFallbackTrades(wallet: string, tokenAddress: string, solPriceU
 export async function getExecutionReport(wallet: string, tokenAddress: string, solPriceUsd: number | null): Promise<{ source: string; trades: ExecutionTrade[]; pnl: unknown | null; note?: string; referencePriceUsd: number | null }> {
   const tokenAudit = await getSolanaPoolAudit(tokenAddress).catch(() => null);
   const referencePriceUsd = tokenAudit?.referencePriceUsd ?? null;
-  const resolvedSolPriceUsd = solPriceUsd ?? (tokenAddress === "So11111111111111111111111111111111111111112" ? referencePriceUsd : await getSolanaPoolAudit("So11111111111111111111111111111111111111112").then(audit => audit.referencePriceUsd).catch(() => null));
+  const resolvedSolPriceUsd = solPriceUsd ?? (tokenAddress === NATIVE_SOL_MINT ? referencePriceUsd : await getSolanaPoolAudit(NATIVE_SOL_MINT).then(audit => audit.referencePriceUsd).catch(() => null));
   let source: string = "geckoterminal"; let pnl: unknown | null = null; let rawTrades: ParsedTrade[] = []; let usedRpcFallback = false;
   try {
     const tradesResponse = await coinGeckoOnchain(`/onchain/networks/solana/wallets/${encodeURIComponent(wallet)}/trades`, 20);

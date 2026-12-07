@@ -1,7 +1,8 @@
 import { VersionedTransaction } from "@solana/web3.js";
 import { jupiterFailureDiagnostic, type JupiterFailureDiagnostic } from "@/lib/jupiter-quote";
+import { NATIVE_SOL_MINT } from "@/lib/token-identity";
 
-export const SOL_MINT = "So11111111111111111111111111111111111111112";
+export const SOL_MINT = NATIVE_SOL_MINT;
 
 export type JupiterQuote = {
   inputMint: string;

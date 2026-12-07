@@ -1,6 +1,6 @@
 import type { MarketToken, ProviderVerification } from "@/lib/market";
 import { getMarketCap } from "@/lib/market-cap";
-import { getTokenIdentity, isNativeSolAddress } from "@/lib/token-identity";
+import { isNativeSolAddress } from "@/lib/token-identity";
 
 type ApiToken = {
   address?: string;
@@ -27,6 +27,9 @@ type ApiToken = {
   verified?: boolean;
   isVerified?: boolean;
   is_verified?: boolean;
+  registryVerified?: boolean;
+  impersonates?: string;
+  officialMint?: string;
   solgainVerificationObservedAt?: number;
   creationTime?: number | string;
   createdAt?: number | string;
@@ -81,6 +84,7 @@ function timestampOrUndefined(value: unknown) {
 
 function providerVerification(token: ApiToken): ProviderVerification {
   if (token.address && isNativeSolAddress(token.address)) return "native";
+  if (token.registryVerified === true) return "verified";
   const value = typeof token.verified === "boolean" ? token.verified
     : typeof token.isVerified === "boolean" ? token.isVerified
       : typeof token.is_verified === "boolean" ? token.is_verified
@@ -115,7 +119,6 @@ function mapToken(token: ApiToken, index = 0): MarketToken | null {
     circulatingSupply,
     reportedMarketCap: numberOrUndefined(token.mc ?? token.marketCap),
   });
-  const identity = getTokenIdentity({ address: token.address, symbol: token.symbol });
   return {
     address: token.address,
     name: token.name,
@@ -131,7 +134,9 @@ function mapToken(token: ApiToken, index = 0): MarketToken | null {
     holders: numberOrUndefined(token.holder ?? token.holderCount ?? token.holder_count ?? token.holders),
     liquidity: numberOrUndefined(token.liquidity),
     providerVerification: providerVerification(token),
-    impersonates: identity.impersonates,
+    registryVerified: token.registryVerified,
+    impersonates: token.impersonates,
+    officialMint: token.officialMint,
     unstableMarketCap: marketCap.unstable,
     createdAt: timestampOrUndefined(token.creationTime ?? token.createdAt),
     logoURI: token.logoURI,
