@@ -1,6 +1,6 @@
 import type { MarketToken, ProviderVerification } from "@/lib/market";
 import { getMarketCap } from "@/lib/market-cap";
-import { getTokenIdentity } from "@/lib/token-identity";
+import { getTokenIdentity, isNativeSolAddress } from "@/lib/token-identity";
 
 type ApiToken = {
   address?: string;
@@ -26,6 +26,8 @@ type ApiToken = {
   liquidity?: number;
   verified?: boolean;
   isVerified?: boolean;
+  is_verified?: boolean;
+  solgainVerificationObservedAt?: number;
   creationTime?: number | string;
   createdAt?: number | string;
   logoURI?: string;
@@ -40,6 +42,7 @@ type CachedValue<T> = { value: T; savedAt: number };
 const colors = ["#86a9d8", "#e1a56f", "#9b8acb", "#76b7a5", "#c78091", "#a5a663"];
 const marketCacheKey = "solgain:market-cache:v5";
 const tokenCachePrefix = "solgain:token-cache:v4:";
+const tokenVerificationCachePrefix = "solgain:token-verification-cache:v1:";
 const browserCacheMs = 10 * 60_000;
 const tokenRequests = new Map<string, Promise<MarketToken | null>>();
 const requestTimeoutMs = 10_000;
@@ -77,7 +80,11 @@ function timestampOrUndefined(value: unknown) {
 }
 
 function providerVerification(token: ApiToken): ProviderVerification {
-  const value = typeof token.verified === "boolean" ? token.verified : typeof token.isVerified === "boolean" ? token.isVerified : undefined;
+  if (token.address && isNativeSolAddress(token.address)) return "native";
+  const value = typeof token.verified === "boolean" ? token.verified
+    : typeof token.isVerified === "boolean" ? token.isVerified
+      : typeof token.is_verified === "boolean" ? token.is_verified
+        : undefined;
   return value === true ? "verified" : value === false ? "unverified" : "unknown";
 }
 
@@ -89,9 +96,13 @@ function readCache<T>(key: string): CachedValue<T> | null {
   } catch { return null; }
 }
 
-function writeCache<T>(key: string, value: T) {
+function writeCacheAt<T>(key: string, value: T, savedAt: number) {
   if (typeof window === "undefined") return;
-  try { sessionStorage.setItem(key, JSON.stringify({ value, savedAt: Date.now() } satisfies CachedValue<T>)); } catch { /* Storage is an optional speed-up. */ }
+  try { sessionStorage.setItem(key, JSON.stringify({ value, savedAt } satisfies CachedValue<T>)); } catch { /* Storage is an optional speed-up. */ }
+}
+
+function writeCache<T>(key: string, value: T) {
+  writeCacheAt(key, value, Date.now());
 }
 
 function mapToken(token: ApiToken, index = 0): MarketToken | null {
@@ -148,10 +159,18 @@ export async function fetchBirdeyeToken(address: string): Promise<MarketToken | 
   const response = await fetchJson(`/api/market/token/${encodeURIComponent(address)}`);
   const payload = await responsePayload(response) as OverviewResponse;
   if (!payload.success) throw new Error("Birdeye rejected the token request.");
-  const token = payload.data;
-  const mapped = token ? mapToken(token) : null;
-  if (mapped) writeCache(tokenCachePrefix + address, mapped);
-  return mapped;
+  const mapped = payload.data ? mapToken(payload.data) : null;
+  if (!mapped) return null;
+  const cachedVerification = readCache<ProviderVerification>(tokenVerificationCachePrefix + address);
+  const token = mapped.providerVerification === "unknown" && cachedVerification && cachedVerification.value !== "unknown"
+    ? { ...mapped, providerVerification: cachedVerification.value }
+    : mapped;
+  if (mapped.providerVerification !== "unknown") {
+    const observedAt = payload.data?.solgainVerificationObservedAt;
+    writeCacheAt(tokenVerificationCachePrefix + address, mapped.providerVerification, Number.isFinite(observedAt) ? Number(observedAt) : Date.now());
+  }
+  writeCache(tokenCachePrefix + address, token);
+  return token;
 }
 
 export function prefetchBirdeyeToken(address: string) {

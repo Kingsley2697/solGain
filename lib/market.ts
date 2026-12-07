@@ -1,4 +1,4 @@
-export type ProviderVerification = "verified" | "unverified" | "unknown";
+export type ProviderVerification = "verified" | "unverified" | "unknown" | "native";
 
 export type MarketToken = {
   address: string;

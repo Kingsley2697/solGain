@@ -1,4 +1,5 @@
 import { VersionedTransaction } from "@solana/web3.js";
+import { jupiterFailureDiagnostic, type JupiterFailureDiagnostic } from "@/lib/jupiter-quote";
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 
@@ -19,12 +20,29 @@ export type JupiterQuote = {
   errorMessage?: string;
 };
 
-export type SwapSimulation = { ok: boolean; error: string | null; unitsConsumed: number | null; logs: string[] };
+export type SimulationDiagnostics = JupiterFailureDiagnostic | {
+  code: "metadata_unavailable" | "simulated" | "rpc_timeout" | "rpc_rate_limited" | "rpc_unavailable" | "simulation_failed" | "wallet_cannot_sign";
+  message: string;
+  detail?: string;
+  rpcAttempts?: { endpoint: string; code: string }[];
+};
+export type SwapSimulation = { ok: boolean; error: string | null; unitsConsumed: number | null; logs: string[]; diagnostics?: SimulationDiagnostics };
+
+export class JupiterApiError extends Error {
+  constructor(message: string, readonly diagnostics: SimulationDiagnostics) { super(message); }
+}
 
 async function requestJson(url: string, options?: RequestInit) {
-  const response = await fetch(url, options);
+  let response: Response;
+  try { response = await fetch(url, options); }
+  catch { throw new JupiterApiError("Could not reach the SolGain swap service.", { code: "provider_unavailable", message: "The swap service could not be reached. Check the connection and retry." }); }
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-  if (!response.ok) throw new Error(typeof payload.error === "string" ? payload.error : typeof payload.errorMessage === "string" ? payload.errorMessage : "Jupiter is unavailable.");
+  if (!response.ok) {
+    const diagnostics = payload.diagnostics && typeof payload.diagnostics === "object"
+      ? payload.diagnostics as SimulationDiagnostics
+      : jupiterFailureDiagnostic(payload, response.status);
+    throw new JupiterApiError(diagnostics.message, diagnostics);
+  }
   return payload;
 }
 
@@ -44,7 +62,23 @@ export async function getJupiterSwapOrder(inputMint: string, outputMint: string,
 
 export async function simulateJupiterSwap(quote: JupiterQuote, signal?: AbortSignal): Promise<SwapSimulation> {
   if (!quote.transaction) throw new Error("An executable Jupiter order is required to simulate a swap.");
-  return requestJson("/api/jupiter/simulate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transaction: quote.transaction }), signal }) as Promise<SwapSimulation>;
+  try {
+    return await requestJson("/api/jupiter/simulate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ transaction: quote.transaction }), signal }) as SwapSimulation;
+  } catch (error) {
+    if (error instanceof JupiterApiError) {
+      return { ok: false, error: error.message, unitsConsumed: null, logs: [], diagnostics: error.diagnostics };
+    }
+    throw error;
+  }
+}
+
+export function getSwapErrorDiagnostics(error: unknown): SimulationDiagnostics {
+  if (error instanceof JupiterApiError) return error.diagnostics;
+  const message = error instanceof Error ? error.message : "The swap request failed.";
+  if (/insufficient.?funds|insufficient (?:balance|lamports)|not enough.*(?:balance|funds|lamports)|attempt to debit|found no record of a prior credit/i.test(message)) return { code: "insufficient_funds", message: "The connected wallet does not have enough balance for this swap." };
+  if (/token account|accountnotfound/i.test(message)) return { code: "missing_token_account", message: "A required token account is missing or cannot be created." };
+  if (/rpc|network|timed out|timeout|temporarily unavailable|fetch failed/i.test(message)) return { code: "provider_unavailable", message: "The swap service or its RPC connection is unavailable. Please retry." };
+  return { code: "provider_rejected", message };
 }
 
 function bytesToBase64(bytes: Uint8Array) {

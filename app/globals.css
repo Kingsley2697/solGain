@@ -2644,6 +2644,7 @@ button:disabled {
 
 .token-verification-banner { display: grid; gap: 12px; width: 100%; min-width: 0; margin: 12px 0 16px; padding: 15px; border: 1px solid; border-radius: 9px; box-sizing: border-box; }
 .token-verification-verified { border-color: #10B981; color: #064e3b; background: #D1FAE5; }
+.token-verification-native { border-color: #0EA5E9; color: #0c4a6e; background: #E0F2FE; }
 .token-verification-unknown { border-color: #F59E0B; color: #78350f; background: #FEF3C7; }
 .token-verification-unverified,
 .token-verification-impersonator { border-color: #EF4444; color: #7f1d1d; background: #FEE2E2; }

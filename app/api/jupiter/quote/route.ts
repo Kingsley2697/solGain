@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PublicKey } from "@solana/web3.js";
 import { isRateLimited, isSameOrigin } from "@/lib/api-security";
+import { jupiterFailureDiagnostic, normalizeJupiterQuote } from "@/lib/jupiter-quote";
 
 const JUPITER_ORDER_URL = "https://api.jup.ag/swap/v2/order";
 
@@ -9,9 +10,15 @@ const JUPITER_ORDER_URL = "https://api.jup.ag/swap/v2/order";
 // order shape with a ready-to-sign transaction.
 export async function GET(request: NextRequest) {
   if (!isSameOrigin(request)) return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
-  if (isRateLimited(request.headers, "jupiter-quote", 30, 60_000)) return NextResponse.json({ error: "Too many quote requests. Please wait a minute." }, { status: 429 });
+  if (isRateLimited(request.headers, "jupiter-quote", 30, 60_000)) {
+    const diagnostics = { code: "provider_rate_limited" as const, message: "SolGain is limiting quote requests. Please retry shortly." };
+    return NextResponse.json({ error: diagnostics.message, diagnostics }, { status: 429 });
+  }
   const apiKey = process.env.JUPITER_API_KEY;
-  if (!apiKey) return NextResponse.json({ error: "Add JUPITER_API_KEY to enable Jupiter quotes." }, { status: 503 });
+  if (!apiKey) {
+    const diagnostics = { code: "configuration_missing" as const, message: "Add JUPITER_API_KEY to enable Jupiter quotes." };
+    return NextResponse.json({ error: diagnostics.message, diagnostics }, { status: 503 });
+  }
 
   const { searchParams } = request.nextUrl;
   const inputMint = searchParams.get("inputMint");
@@ -26,9 +33,19 @@ export async function GET(request: NextRequest) {
   const params = new URLSearchParams({ inputMint, outputMint, amount, slippageBps: String(slippageBps) });
   try {
     const upstream = await fetch(`${JUPITER_ORDER_URL}?${params}`, { headers: { "x-api-key": apiKey }, cache: "no-store", signal: AbortSignal.timeout(8_000) });
-    const payload = await upstream.json().catch(() => ({}));
-    return NextResponse.json(payload, { status: upstream.status, headers: { "Cache-Control": "no-store, max-age=0" } });
+    const payload = await upstream.json().catch(() => null);
+    if (!upstream.ok) {
+      const diagnostics = jupiterFailureDiagnostic(payload, upstream.status);
+      return NextResponse.json({ error: diagnostics.message, diagnostics }, { status: upstream.status, headers: { "Cache-Control": "no-store, max-age=0" } });
+    }
+    const quote = normalizeJupiterQuote(payload) as Record<string, unknown> | null;
+    if (!quote || typeof quote.outAmount !== "string") {
+      const diagnostics = jupiterFailureDiagnostic(payload, 502);
+      return NextResponse.json({ error: diagnostics.message, diagnostics }, { status: 502, headers: { "Cache-Control": "no-store, max-age=0" } });
+    }
+    return NextResponse.json(quote, { headers: { "Cache-Control": "no-store, max-age=0" } });
   } catch {
-    return NextResponse.json({ error: "Live Jupiter quoting is temporarily unavailable." }, { status: 502 });
+    const diagnostics = { code: "provider_unavailable" as const, message: "The Jupiter quote service could not be reached. Please retry." };
+    return NextResponse.json({ error: diagnostics.message, diagnostics }, { status: 502 });
   }
 }
