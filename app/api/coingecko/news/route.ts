@@ -5,7 +5,7 @@ type NewsItem = { id: string; title: string; url: string; image: string | null; 
 type RecordValue = Record<string, unknown>;
 
 const ANALYST_NEWS = "https://pro-api.coingecko.com/api/v3/news?per_page=15";
-const CRYPTOCOMPARE_NEWS = "https://min-api.cryptocompare.com/data/v2/news/?lang=EN";
+const COINDESK_RSS = "https://www.coindesk.com/arc/outboundfeeds/rss/";
 
 function record(value: unknown): RecordValue { return value !== null && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : {}; }
 function text(value: unknown) { return typeof value === "string" ? value.trim() : ""; }
@@ -28,21 +28,58 @@ function normalizeAnalyst(payload: unknown): NewsItem[] {
   });
 }
 
-function normalizeCryptoCompare(payload: unknown, focusCoin?: string): NewsItem[] {
-  const root = record(payload); const rows = Array.isArray(root.Data) ? root.Data : [];
-  const normalized = rows.flatMap(raw => {
-    const row = record(raw); const title = text(row.title); const url = text(row.url);
+function decodeXml(value: string) {
+  return value
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) => {
+      const point = Number.parseInt(code, 16);
+      return point <= 0x10ffff ? String.fromCodePoint(point) : "";
+    })
+    .replace(/&#(\d+);/g, (_match, code: string) => {
+      const point = Number.parseInt(code, 10);
+      return point <= 0x10ffff ? String.fromCodePoint(point) : "";
+    })
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .trim();
+}
+
+function xmlTag(item: string, tag: string) {
+  const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`<${escapedTag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escapedTag}>`, "i").exec(item);
+  return match ? decodeXml(match[1]) : "";
+}
+
+function normalizeCoinDeskRss(payload: string, focusCoin?: string): NewsItem[] {
+  const items = payload.match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/gi) ?? [];
+  return items.flatMap(item => {
+    const title = xmlTag(item, "title");
+    const url = xmlTag(item, "link");
     if (!title || !/^https?:\/\//i.test(url)) return [];
-    const categories = text(row.categories).toLowerCase(); const body = text(row.body).toLowerCase();
-    const textContent = `${categories} ${title.toLowerCase()} ${body}`;
-    const solana = /(^|[ ,|])sol(ana)?([ ,|]|$)/i.test(categories) || /\bsolana\b/i.test(`${title} ${body}`);
-    const focus = focusCoin ? textContent.includes(focusCoin.replace(/-/g, " ")) : false;
-    const related = [...(solana ? ["solana"] : []), ...(focus && focusCoin && focusCoin !== "solana" ? [focusCoin] : [])];
-    return [{ id: text(row.id ?? row.guid) || url, title, url, image: text(row.imageurl ?? row.image) || null, source_name: text(row.source_info && record(row.source_info).name) || text(row.source) || "CryptoCompare", posted_at: unix(row.published_on ?? row.publishedAt), related_coin_ids: related } satisfies NewsItem];
-  });
-  return normalized.sort((left, right) => {
-    const score = (item: NewsItem) => Number(Boolean(focusCoin && item.related_coin_ids.includes(focusCoin))) * 2 + Number(item.related_coin_ids.includes("solana"));
-    return score(right) - score(left);
+    const description = xmlTag(item, "description");
+    const categories = (item.match(/<category(?:\s[^>]*)?>[\s\S]*?<\/category>/gi) ?? [])
+      .map(category => decodeXml(category.replace(/^<category(?:\s[^>]*)?>|<\/category>$/gi, "")))
+      .join(" ");
+    const searchable = `${title} ${description} ${categories}`.toLowerCase();
+    const normalizedFocus = focusCoin?.replace(/-/g, " ").toLowerCase();
+    const matchesFocus = !normalizedFocus || (normalizedFocus === "solana"
+      ? /\bsolana\b|\bsol\b/i.test(searchable)
+      : searchable.includes(normalizedFocus));
+    if (!matchesFocus) return [];
+    const media = /<media:content\b[^>]*\burl=(?:"([^"]+)"|'([^']+)')[^>]*\/?>/i.exec(item);
+    const id = xmlTag(item, "guid") || url;
+    return [{
+      id,
+      title,
+      url,
+      image: media ? decodeXml(media[1] ?? media[2]) : null,
+      source_name: "CoinDesk",
+      posted_at: unix(xmlTag(item, "pubDate")),
+      related_coin_ids: normalizedFocus === "solana" ? ["solana"] : [],
+    }];
   });
 }
 
@@ -50,30 +87,33 @@ export async function GET(request: NextRequest) {
   if (!isSameOrigin(request)) return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   if (isRateLimited(request.headers, "coingecko-news", 30, 60_000)) return NextResponse.json({ error: "Too many news requests." }, { status: 429 });
   const coinId = validCoinGeckoSlug(request.nextUrl.searchParams.get("coin_id"));
-  const key = (process.env.COINGECKO_PRO_API_KEY || "").trim();
-  const headers = { "x-cg-pro-api-key": key };
-  const fetchCoinGecko = async (slug?: string) => {
+  const coingeckoKey = (process.env.COINGECKO_PRO_API_KEY ?? "").trim();
+  if (coingeckoKey) {
     const url = new URL(ANALYST_NEWS);
-    if (slug) url.searchParams.set("coin_id", slug);
+    if (coinId) url.searchParams.set("coin_id", coinId);
     try {
-      const response = await fetch(url, { headers, next: { revalidate: 120 }, signal: AbortSignal.timeout(9_000) });
-      if (!response.ok) return [];
-      return normalizeAnalyst(await response.json());
-    } catch {
-      return [];
+      const response = await fetch(url, {
+        headers: { "x-cg-pro-api-key": coingeckoKey },
+        next: { revalidate: 120 },
+        signal: AbortSignal.timeout(3_500),
+      });
+      if (response.ok) {
+        const articles = normalizeAnalyst(await response.json());
+        if (articles.length) return NextResponse.json({ articles, source: "coingecko" }, { headers: { "Cache-Control": "s-maxage=120, stale-while-revalidate=240" } });
+      } else {
+        console.warn(`[news] CoinGecko Analyst news returned ${response.status}.`);
+      }
+    } catch (error) {
+      console.warn("[news] CoinGecko Analyst news request failed.", error);
     }
-  };
-  const coinArticles = coinId ? await fetchCoinGecko(coinId) : [];
-  if (coinArticles.length) return NextResponse.json({ articles: coinArticles, source: "coingecko" }, { headers: { "Cache-Control": "s-maxage=120, stale-while-revalidate=240" } });
-  const generalArticles = await fetchCoinGecko();
-  if (generalArticles.length) return NextResponse.json({ articles: generalArticles, source: "coingecko" }, { headers: { "Cache-Control": "s-maxage=120, stale-while-revalidate=240" } });
+  }
   try {
-    const response = await fetch(CRYPTOCOMPARE_NEWS, { next: { revalidate: 120 }, signal: AbortSignal.timeout(9_000) });
-    if (!response.ok) throw new Error("CryptoCompare unavailable");
-    const articles = normalizeCryptoCompare(await response.json(), coinId ?? undefined);
-    if (articles.length) return NextResponse.json({ articles, source: "cryptocompare" }, { headers: { "Cache-Control": "s-maxage=120, stale-while-revalidate=240" } });
-    throw new Error("CryptoCompare returned no news");
-  } catch {
+    const response = await fetch(COINDESK_RSS, { next: { revalidate: 300 }, signal: AbortSignal.timeout(4_000) });
+    if (!response.ok) throw new Error(`CoinDesk RSS returned ${response.status}`);
+    const articles = normalizeCoinDeskRss(await response.text(), coinId ?? undefined);
+    return NextResponse.json({ articles, source: "coindesk" }, { headers: { "Cache-Control": "s-maxage=300, stale-while-revalidate=600" } });
+  } catch (error) {
+    console.warn("[news] CoinDesk RSS fallback failed.", error);
     return NextResponse.json({ articles: [], source: "unavailable", error: "Live news is temporarily unavailable." }, { status: 502 });
   }
 }
