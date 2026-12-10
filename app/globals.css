@@ -1544,13 +1544,14 @@ body { background: var(--background); }
 .chart-wrap { display: flex; overflow: hidden; }
 .chart-tool-rail { width: 42px; flex: 0 0 42px; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px; border-right: 1px solid var(--border); background: var(--surface); }
 .chart-tool-group { display: grid; gap: 3px; }
-.chart-tool-group button { width: 32px; height: 29px; display: grid; place-items: center; position: relative; border: 1px solid #252b33; border-radius: 4px; color: #a0a8b2; background: #111419; cursor: pointer; }
+.chart-tool-group button { width: 28px; height: 25px; display: grid; place-items: center; position: relative; border: 1px solid #252b33; border-radius: 4px; color: #a0a8b2; background: #111419; cursor: pointer; }
 .chart-tool-group button { transition: color .15s ease, border-color .15s ease, background-color .15s ease; }
+.chart-tool-group button > svg { width: 13px; height: 13px; }
 .chart-tool-group button:hover { border-color: #3a424d; color: #e0e5eb; background: #191e25; }
 .chart-tool-group button.selected { border-color: #34443d; color: #8bdab1; background: #1a2420; }
 .chart-tool-group button:disabled { opacity: .35; cursor: not-allowed; }
 .chart-tool-group button > span { font-family: var(--font-mono), monospace; font-size: 10px; font-weight: 700; }
-.chart-tool-group button > svg + svg { position: absolute; right: 3px; bottom: 3px; padding: 1px; background: var(--surface); }
+.chart-tool-group button > svg + svg { width: 9px; height: 9px; position: absolute; right: 3px; bottom: 3px; padding: 1px; background: #111419; }
 .chart-tool-divider { width: 25px; height: 1px; background: var(--border); }
 .chart-tool-spacer { flex: 1; }
 .chart-plot-container { min-width: 0; flex: 1; position: relative; overflow: hidden; }
@@ -1620,7 +1621,7 @@ body { background: var(--background); }
   .onboarding-cards article p { max-width: none; font-size: 11px; }
   .onboarding-footer { flex-direction: column; gap: 7px; overflow-wrap: anywhere; line-height: 1.45; }
   .chart-tool-rail { width: 38px; flex-basis: 38px; gap: 4px; padding: 6px 2px; }
-  .chart-tool-group button { width: 31px; height: 27px; }
+  .chart-tool-group button { width: 27px; height: 24px; }
 }
 @media (max-width: 400px) {
   .onboarding-header { flex-wrap: wrap; }
