@@ -1,8 +1,8 @@
 "use client";
 
-import { AreaSeries, BaselineSeries, CandlestickSeries, ColorType, createChart, type IPriceLine, type UTCTimestamp } from "lightweight-charts";
-import { BarChart3, Expand, LineChart, Settings2 } from "lucide-react";
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { AreaSeries, BaselineSeries, CandlestickSeries, ColorType, createChart, LineSeries, type IPriceLine, type UTCTimestamp } from "lightweight-charts";
+import { BarChart3, Crosshair, Expand, Magnet, Minus, MousePointer2, Ruler, Settings2, Trash2, TrendingUp, Type } from "lucide-react";
+import { useEffect, useRef, useState, type Dispatch, type FormEvent, type PointerEvent as ReactPointerEvent, type SetStateAction } from "react";
 import type { MarketToken } from "@/lib/market";
 import { useTheme } from "@/components/theme-provider";
 import { TokenCommunityNews } from "./TokenCommunityNews";
@@ -12,7 +12,9 @@ const ranges = ["1h", "24h", "7d", "30d", "90d", "1y", "All"] as const;
 const periods = ["24h", "7d", "30d", "YTD"] as const;
 type Range = (typeof ranges)[number];
 type Period = (typeof periods)[number];
-type ChartType = "area" | "candles";
+type ChartType = "area" | "line" | "candles" | "hollow-candles";
+type DrawingTool = "pointer" | "trend" | "horizontal" | "measure" | "text";
+type ChartDrawing = { id: string; tool: Exclude<DrawingTool, "pointer">; x1: number; y1: number; x2: number; y2: number; price1: number | null; price2: number | null; note?: string };
 type ChartState = "loading" | "live" | "reconnecting" | "unavailable";
 type OhlcvItem = { unixTime?: number; time?: number; o?: number; h?: number; l?: number; c?: number; v?: number };
 type Candle = { time: UTCTimestamp; open: number; high: number; low: number; close: number; volume: number };
@@ -64,8 +66,16 @@ export default function PriceChart({ address, token, expandActivity = false, exi
   const host = useRef<HTMLDivElement>(null);
   const livePriceLineRef = useRef<IPriceLine | null>(null);
   const updateProfilePositionsRef = useRef<(() => void) | null>(null);
+  const drawingStart = useRef<{ x: number; y: number } | null>(null);
+  const coordinatePrice = useRef<((y: number) => number | null) | null>(null);
   const [range, setRange] = useState<Range>("24h");
   const [chartType, setChartType] = useState<ChartType>("area");
+  const [drawingTool, setDrawingTool] = useState<DrawingTool>("pointer");
+  const [drawingsByToken, setDrawingsByToken] = useState<Record<string, ChartDrawing[]>>({});
+  const [pendingDrawing, setPendingDrawing] = useState<ChartDrawing | null>(null);
+  const [noteDraft, setNoteDraft] = useState<{ x: number; y: number } | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const [magnetEnabled, setMagnetEnabled] = useState(false);
   const [state, setState] = useState<ChartState>("loading");
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -115,11 +125,17 @@ export default function PriceChart({ address, token, expandActivity = false, exi
         horzLine: { color: mutedStrong, labelBackgroundColor: themeColor("--surface-hover", "#2A2E39") },
       },
     });
-    const candleSeries = chartType === "candles" ? chart.addSeries(CandlestickSeries, { upColor: positive, downColor: negative, borderVisible: false, wickUpColor: positive, wickDownColor: negative }) : null;
+    const candleSeries = chartType === "candles" || chartType === "hollow-candles" ? chart.addSeries(CandlestickSeries, { upColor: chartType === "hollow-candles" ? background : positive, downColor: negative, borderVisible: true, borderUpColor: positive, borderDownColor: negative, wickUpColor: positive, wickDownColor: negative }) : null;
     const priceSeries = chartType === "area" ? (showBaseline ? chart.addSeries(BaselineSeries, { baseValue: { type: "price", price: token.price || 1 }, topLineColor: positive, topFillColor1: "rgba(8,153,129,.28)", topFillColor2: "rgba(8,153,129,.02)", bottomLineColor: negative, bottomFillColor1: "rgba(242,54,69,.02)", bottomFillColor2: "rgba(242,54,69,.25)", lineWidth: 2, priceLineVisible: false }) : chart.addSeries(AreaSeries, { lineColor: token.change >= 0 ? positive : negative, topColor: token.change >= 0 ? "rgba(8,153,129,.25)" : "rgba(242,54,69,.25)", bottomColor: "rgba(19,23,34,0)", lineWidth: 2, priceLineVisible: false })) : null;
+    const lineSeries = chartType === "line" ? chart.addSeries(LineSeries, { color: token.change >= 0 ? positive : negative, lineWidth: 2, priceLineVisible: false }) : null;
     candleSeries?.applyOptions({ priceFormat: { type: "price", precision, minMove } });
     priceSeries?.applyOptions({ priceFormat: { type: "price", precision, minMove } });
-    const activeSeries = candleSeries ?? priceSeries;
+    lineSeries?.applyOptions({ priceFormat: { type: "price", precision, minMove } });
+    const activeSeries = candleSeries ?? priceSeries ?? lineSeries;
+    coordinatePrice.current = activeSeries ? (y: number) => {
+      const price = activeSeries.coordinateToPrice(y);
+      return typeof price === "number" && Number.isFinite(price) ? price : null;
+    } : null;
     let active = true; let hasData = false; let retryTimer: number | undefined; let abort: AbortController | undefined;
     let activeProfile = volumeProfile([]);
     let profileFrame: number | undefined;
@@ -154,6 +170,7 @@ export default function PriceChart({ address, token, expandActivity = false, exi
         setProfile(activeProfile);
         candleSeries?.setData(candles);
         if (priceSeries) { const baseline = candles[0]?.close ?? token.price; if (showBaseline && "applyOptions" in priceSeries) priceSeries.applyOptions({ baseValue: { type: "price", price: baseline } }); priceSeries.setData(candles.map(item => ({ time: item.time, value: item.close }))); }
+        lineSeries?.setData(candles.map(item => ({ time: item.time, value: item.close })));
         updateProfilePositions();
         // OHLCV points are historical candle closes (15 minutes on the default
         // view), while the headline is the current token quote. Put that same
@@ -164,8 +181,9 @@ export default function PriceChart({ address, token, expandActivity = false, exi
           else livePriceLineRef.current = activeSeries.createPriceLine({ price: token.price, color: themeColor("--accent", "#14f195"), lineWidth: 1, title: "LIVE" });
         }
         exitOrders.forEach(order => {
-          if (!order.stopLoss.triggered) (candleSeries ?? priceSeries)?.createPriceLine({ price: order.stopLoss.price, color: negative, lineWidth: 2, lineStyle: 2, title: "SL" });
-          order.targets.filter(target => !target.triggered).forEach(target => (candleSeries ?? priceSeries)?.createPriceLine({ price: target.price, color: positive, lineWidth: 2, lineStyle: 2, title: target.id.toUpperCase() }));
+          if (!activeSeries) return;
+          if (!order.stopLoss.triggered) activeSeries.createPriceLine({ price: order.stopLoss.price, color: negative, lineWidth: 2, lineStyle: 2, title: "SL" });
+          order.targets.filter(target => !target.triggered).forEach(target => activeSeries.createPriceLine({ price: target.price, color: positive, lineWidth: 2, lineStyle: 2, title: target.id.toUpperCase() }));
         });
         const now = Date.now();
         const periodStart = period === "24h" ? now - 86_400_000 : period === "7d" ? now - 7 * 86_400_000 : period === "30d" ? now - 30 * 86_400_000 : new Date(new Date().getFullYear(), 0, 1).getTime();
@@ -177,7 +195,7 @@ export default function PriceChart({ address, token, expandActivity = false, exi
     };
     void load();
     const observer = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width; const height = entries[0]?.contentRect.height; if (width && height) { chart.applyOptions({ width, height }); updateProfilePositions(); } }); observer.observe(element);
-    return () => { active = false; abort?.abort(); if (retryTimer) window.clearTimeout(retryTimer); if (profileFrame !== undefined) window.cancelAnimationFrame(profileFrame); if (updateProfilePositionsRef.current === updateProfilePositions) updateProfilePositionsRef.current = null; observer.disconnect(); timeScale.unsubscribeVisibleLogicalRangeChange(updateProfilePositions); timeScale.unsubscribeSizeChange(updateProfilePositions); element.removeEventListener("wheel", updateProfilePositions); element.removeEventListener("pointerup", updateProfilePositions); element.removeEventListener("touchend", updateProfilePositions); if (livePriceLineRef.current && activeSeries) activeSeries.removePriceLine(livePriceLineRef.current); livePriceLineRef.current = null; chart.remove(); };
+    return () => { active = false; abort?.abort(); if (retryTimer) window.clearTimeout(retryTimer); if (profileFrame !== undefined) window.cancelAnimationFrame(profileFrame); if (updateProfilePositionsRef.current === updateProfilePositions) updateProfilePositionsRef.current = null; coordinatePrice.current = null; observer.disconnect(); timeScale.unsubscribeVisibleLogicalRangeChange(updateProfilePositions); timeScale.unsubscribeSizeChange(updateProfilePositions); element.removeEventListener("wheel", updateProfilePositions); element.removeEventListener("pointerup", updateProfilePositions); element.removeEventListener("touchend", updateProfilePositions); if (livePriceLineRef.current && activeSeries) activeSeries.removePriceLine(livePriceLineRef.current); livePriceLineRef.current = null; chart.remove(); };
   }, [address, chartType, range, showBaseline, showGrid, logScale, theme, token.change, token.price, period, exitOrders]);
 
   const up = token.change >= 0;
@@ -193,13 +211,98 @@ export default function PriceChart({ address, token, expandActivity = false, exi
     const poc = profile.poc === index;
     return <div className={"volume-profile-row " + (poc ? "poc" : "")} key={index} style={{ top: position.top, height: position.height }} title={`${bucket.low.toPrecision(5)}–${bucket.high.toPrecision(5)} · ${bucket.total.toLocaleString(undefined, { maximumFractionDigits: 0 })} volume${poc ? " · Point of Control" : ""}`}><div className="volume-profile-bars" style={{ width: `${totalWidth}%` }}><i className="volume-down" style={{ width: `${downWidth}%` }} /><i className="volume-up" style={{ width: `${upWidth}%` }} /></div>{poc && <b>POC ${bucket.low.toPrecision(4)}</b>}</div>;
   });
+  const currentDrawings = drawingsByToken[address] ?? [];
+  const chartTypeLabel = chartType === "hollow-candles" ? "Hollow candles" : chartType === "candles" ? "Candles" : chartType === "line" ? "Line" : "Area";
+  const drawingPoint = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const snap = (value: number) => magnetEnabled ? Math.round(value * 100) / 100 : value;
+    return { x: Math.max(0, Math.min(1, snap((event.clientX - bounds.left) / bounds.width))), y: Math.max(0, Math.min(1, snap((event.clientY - bounds.top) / bounds.height))) };
+  };
+  const startDrawing = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (drawingTool === "pointer") return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const point = drawingPoint(event);
+    if (drawingTool === "text") {
+      setNoteDraft(point);
+      setNoteText("");
+      return;
+    }
+    drawingStart.current = point;
+    setPendingDrawing({ id: "preview", tool: drawingTool, x1: point.x, y1: point.y, x2: point.x, y2: point.y, price1: coordinatePrice.current?.(point.y * event.currentTarget.clientHeight) ?? null, price2: null });
+  };
+  const updateDrawing = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const start = drawingStart.current;
+    if (!start) return;
+    const point = drawingPoint(event);
+    const endY = drawingTool === "horizontal" ? start.y : point.y;
+    setPendingDrawing({ id: "preview", tool: drawingTool as Exclude<DrawingTool, "pointer">, x1: start.x, y1: start.y, x2: point.x, y2: endY, price1: coordinatePrice.current?.(start.y * event.currentTarget.clientHeight) ?? null, price2: coordinatePrice.current?.(endY * event.currentTarget.clientHeight) ?? null });
+  };
+  const finishDrawing = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const start = drawingStart.current;
+    if (!start) return;
+    const point = drawingPoint(event);
+    const endY = drawingTool === "horizontal" ? start.y : point.y;
+    const drawing: ChartDrawing = { id: typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, tool: drawingTool as Exclude<DrawingTool, "pointer">, x1: start.x, y1: start.y, x2: point.x, y2: endY, price1: coordinatePrice.current?.(start.y * event.currentTarget.clientHeight) ?? null, price2: coordinatePrice.current?.(endY * event.currentTarget.clientHeight) ?? null };
+    setDrawingsByToken(previous => ({ ...previous, [address]: [...(previous[address] ?? []), drawing] }));
+    drawingStart.current = null;
+    setPendingDrawing(null);
+  };
+  const addNote = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!noteDraft || !noteText.trim()) return;
+    const note: ChartDrawing = { id: typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`, tool: "text", x1: noteDraft.x, y1: noteDraft.y, x2: noteDraft.x, y2: noteDraft.y, price1: coordinatePrice.current?.(noteDraft.y * (host.current?.clientHeight ?? 1)) ?? null, price2: null, note: noteText.trim() };
+    setDrawingsByToken(previous => ({ ...previous, [address]: [...(previous[address] ?? []), note] }));
+    setNoteDraft(null);
+    setDrawingTool("pointer");
+  };
+  const renderDrawing = (drawing: ChartDrawing) => {
+    const x1 = drawing.x1 * 100;
+    const y1 = drawing.y1 * 100;
+    const x2 = drawing.tool === "horizontal" ? 100 : drawing.x2 * 100;
+    const y2 = drawing.tool === "horizontal" ? y1 : drawing.y2 * 100;
+    if (drawing.tool === "text") return <g key={drawing.id}><rect x={`${x1}%`} y={`${y1}%`} width="78" height="22" rx="3" fill="rgba(13,20,16,.92)" stroke="rgba(40,188,166,.8)" /><text x={`${x1 + 1}%`} y={`${y1 + 4}%`} fill="#d8fff1" fontSize="11">{drawing.note}</text></g>;
+    const delta = drawing.price1 !== null && drawing.price2 !== null ? drawing.price2 - drawing.price1 : null;
+    const percent = delta !== null && drawing.price1 ? delta / drawing.price1 * 100 : null;
+    const label = drawing.tool === "measure" && delta !== null ? `${delta >= 0 ? "+" : ""}${formatPrice(delta, pricePrecision(Math.abs(delta)).precision)} (${percent === null ? "—" : `${percent >= 0 ? "+" : ""}${percent.toFixed(2)}%`})` : "";
+    return <g key={drawing.id}><line x1={`${x1}%`} y1={`${y1}%`} x2={`${x2}%`} y2={`${y2}%`} stroke={drawing.tool === "horizontal" ? "#e4bd6d" : "#c2a9ff"} strokeWidth="1.5" strokeDasharray={drawing.tool === "measure" ? "4 3" : undefined} />{drawing.tool === "measure" && <text x={`${(x1 + x2) / 2}%`} y={`${(y1 + y2) / 2}%`} fill="#efe9ff" fontSize="10">{label}</text>}</g>;
+  };
 
   return <section className="chart-panel terminal-chart-panel">
     <button className="insight-strip" type="button" onClick={() => setInsightOpen(value => !value)} aria-expanded={insightOpen} aria-controls="token-news-details"><span><b className="insight-badge">TOKEN NEWS</b> Latest headlines and what&apos;s driving {token.symbol}</span><i>{insightOpen ? "−" : "+"}</i></button>
     {insightOpen && <div className="insight-detail" id="token-news-details"><TokenCommunityNews token={token} /></div>}
-    <div className="chart-heading"><div><strong>Price action</strong><span>USD · {range} view · {chartType === "area" ? "Baseline area" : "Candlesticks"}</span></div><div className="chart-controls"><div className="chart-types" role="tablist" aria-label="Chart type"><button role="tab" aria-selected={chartType === "area"} className={chartType === "area" ? "selected" : ""} onClick={() => setChartType("area")}><LineChart size={13} /> Area</button><button role="tab" aria-selected={chartType === "candles"} className={chartType === "candles" ? "selected" : ""} onClick={() => setChartType("candles")}>Candles</button></div><div className="chart-ranges" role="tablist" aria-label="Chart timeframe">{ranges.map(item => <button key={item} role="tab" aria-selected={range === item} className={range === item ? "selected" : ""} onClick={() => setRange(item)}>{item}</button>)}</div><div className="chart-settings"><button type="button" aria-label="Chart settings" onClick={() => setSettingsOpen(value => !value)}><Settings2 size={14} /></button>{settingsOpen && <div className="chart-settings-menu">{settingRows.map(([label, checked, setChecked]) => <label key={label}><span>{label}</span><input type="checkbox" checked={checked} onChange={event => setChecked(event.target.checked)} /></label>)}</div>}</div></div></div>
-    <div className="volume-profile-toolbar"><button type="button" className={"volume-profile-toggle " + (showVolumeProfile ? "selected" : "")} aria-pressed={showVolumeProfile} onClick={() => setShowVolumeProfile(value => !value)}><BarChart3 size={13} /> Volume Profile</button><span>28 price bins · up/down volume</span></div>
-    <div className={"chart-wrap " + (fullscreen ? "chart-fullscreen" : "")}><button className="chart-expand" type="button" aria-label={fullscreen ? "Exit expanded chart" : "Expand chart"} onClick={() => setFullscreen(value => !value)}><Expand size={14} /><span>{fullscreen ? "Exit" : "Expand"}</span></button><div ref={host} className="chart-canvas" />{showVolumeProfile && profile.max > 0 && <div className="volume-profile" aria-label="28-bin volume profile with Point of Control"><span className="volume-profile-title">VPVR</span>{profileRows}</div>}{state === "loading" && <div className="chart-loader" aria-label="Loading chart"><i /><i /><i /></div>}{state === "unavailable" && <div className="chart-unavailable"><strong>No historical candles yet</strong><span>New or thinly traded tokens may not have {range} history. Try a shorter timeframe.</span><button onClick={() => setRange("24h")}>Show 24h</button></div>}</div>
+    <div className="chart-heading"><div><strong>Price action</strong><span>USD · {range} view · {chartTypeLabel}</span></div><div className="chart-controls"><div className="chart-ranges" role="tablist" aria-label="Chart timeframe">{ranges.map(item => <button key={item} role="tab" aria-selected={range === item} className={range === item ? "selected" : ""} onClick={() => setRange(item)}>{item}</button>)}</div><div className="chart-settings"><button type="button" aria-label="Chart settings" onClick={() => setSettingsOpen(value => !value)}><Settings2 size={14} /></button>{settingsOpen && <div className="chart-settings-menu">{settingRows.map(([label, checked, setChecked]) => <label key={label}><span>{label}</span><input type="checkbox" checked={checked} onChange={event => setChecked(event.target.checked)} /></label>)}</div>}</div></div></div>
+    <div className={"chart-wrap " + (fullscreen ? "chart-fullscreen" : "")}>
+      <aside className="chart-tool-rail" aria-label="Chart tools">
+        <div className="chart-tool-group" role="group" aria-label="Chart style">{(["candles", "hollow-candles", "line", "area"] as const).map((type, index) => <button type="button" key={type} title={["Candles", "Hollow Candles", "Line", "Area"][index]} aria-label={["Candles", "Hollow Candles", "Line", "Area"][index]} aria-pressed={chartType === type} className={chartType === type ? "selected" : ""} onClick={() => setChartType(type)}><span>{["C", "H", "L", "A"][index]}</span></button>)}</div>
+        <div className="chart-tool-divider" />
+        <div className="chart-tool-group" role="group" aria-label="Drawing tools">
+          <button type="button" title="Crosshair / Pointer" aria-label="Crosshair / Pointer" aria-pressed={drawingTool === "pointer"} className={drawingTool === "pointer" ? "selected" : ""} onClick={() => setDrawingTool("pointer")}><MousePointer2 size={15} /><Crosshair size={10} /></button>
+          <button type="button" title="Trend Line" aria-label="Trend Line" aria-pressed={drawingTool === "trend"} className={drawingTool === "trend" ? "selected" : ""} onClick={() => setDrawingTool("trend")}><TrendingUp size={15} /></button>
+          <button type="button" title="Horizontal Ray / S&amp;R Line" aria-label="Horizontal Ray / Support and resistance line" aria-pressed={drawingTool === "horizontal"} className={drawingTool === "horizontal" ? "selected" : ""} onClick={() => setDrawingTool("horizontal")}><Minus size={15} /></button>
+          <button type="button" title="Price Range Measure (% and delta)" aria-label="Price Range Measure" aria-pressed={drawingTool === "measure"} className={drawingTool === "measure" ? "selected" : ""} onClick={() => setDrawingTool("measure")}><Ruler size={15} /></button>
+          <button type="button" title="Text Note" aria-label="Text Note" aria-pressed={drawingTool === "text"} className={drawingTool === "text" ? "selected" : ""} onClick={() => setDrawingTool("text")}><Type size={15} /></button>
+        </div>
+        <div className="chart-tool-spacer" />
+        <div className="chart-tool-group" role="group" aria-label="Chart utilities">
+          <button type="button" title={magnetEnabled ? "Disable Magnet / Snap" : "Enable Magnet / Snap"} aria-label="Toggle Magnet / Snap" aria-pressed={magnetEnabled} className={magnetEnabled ? "selected" : ""} onClick={() => setMagnetEnabled(value => !value)}><Magnet size={15} /></button>
+          <button type="button" title="Toggle Volume Profile" aria-label="Toggle Volume Profile" aria-pressed={showVolumeProfile} className={showVolumeProfile ? "selected" : ""} onClick={() => setShowVolumeProfile(value => !value)}><BarChart3 size={15} /></button>
+          <button type="button" title="Clear All Drawings" aria-label="Clear All Drawings" disabled={!currentDrawings.length} onClick={() => setDrawingsByToken(previous => ({ ...previous, [address]: [] }))}><Trash2 size={15} /></button>
+        </div>
+      </aside>
+      <div className="chart-plot-container">
+        <button className="chart-expand" type="button" aria-label={fullscreen ? "Exit expanded chart" : "Expand chart"} onClick={() => setFullscreen(value => !value)}><Expand size={14} /><span>{fullscreen ? "Exit" : "Expand"}</span></button>
+        <div ref={host} className="chart-canvas" />
+        <div className="chart-watermark" aria-hidden="true">SolGain</div>
+        <svg className="chart-drawing-overlay" aria-label="Interactive chart drawings" style={{ pointerEvents: drawingTool === "pointer" ? "none" : "auto", cursor: drawingTool === "pointer" ? "crosshair" : "crosshair" }} onPointerDown={startDrawing} onPointerMove={updateDrawing} onPointerUp={finishDrawing}>
+          <g>{currentDrawings.map(renderDrawing)}{pendingDrawing && renderDrawing(pendingDrawing)}</g>
+        </svg>
+        {noteDraft && <form className="chart-note-editor" style={{ left: `${noteDraft.x * 100}%`, top: `${noteDraft.y * 100}%` }} onSubmit={addNote}><input autoFocus aria-label="Chart note" value={noteText} onChange={event => setNoteText(event.target.value)} placeholder="Add note" /><button type="submit">Add</button><button type="button" aria-label="Discard note" onClick={() => setNoteDraft(null)}>×</button></form>}
+        {showVolumeProfile && profile.max > 0 && <div className="volume-profile" aria-label="28-bin volume profile with Point of Control"><span className="volume-profile-title">VPVR</span>{profileRows}</div>}
+        {state === "loading" && <div className="chart-loader" aria-label="Loading chart"><i /><i /><i /></div>}
+        {state === "unavailable" && <div className="chart-unavailable"><strong>No historical candles yet</strong><span>New or thinly traded tokens may not have {range} history. Try a shorter timeframe.</span><button onClick={() => setRange("24h")}>Show 24h</button></div>}
+      </div>
+    </div>
     <div className="chart-foot"><span><i className={state === "live" ? "" : "reconnecting"} /> {state === "live" ? "LIVE QUOTE" : state === "unavailable" ? "HISTORY LIMITED" : "RECONNECTING"}</span><span>{state === "live" ? `Live $${currentPrice(token.price)} · ${label}` : label}</span></div>
     <div className="statistics-strip"><div className="statistics-heading"><strong>Statistics</strong><button type="button" onClick={() => setMetricsOpen(value => !value)}>{metricsOpen ? "Hide full metrics" : "Full metrics"}</button></div><div className="statistics-grid"><article><span>Market Cap</span><strong>{compact(token.marketCap)}</strong><small className={token.unstableMarketCap ? "market-cap-unstable" : up ? "positive" : "negative"}>{token.unstableMarketCap ? "⚠️ Unstable Data" : `${up ? "+" : ""}${token.change.toFixed(2)}% 24h`}</small></article><article><span>24h Volume</span><strong>{compact(token.volume24h)}</strong><small>{token.liquidity ? `${compact(token.liquidity)} liquidity` : "Liquidity not reported"}</small></article><article><span>FDV</span><strong>{compact(token.fdv)}</strong><small>{token.fdv === undefined ? "Not reported" : "Provider reported"}</small></article><article className="performance-card"><span>Performance <select value={period} onChange={event => { const next = event.target.value as Period; setPeriod(next); setRange(next === "24h" ? "24h" : next === "7d" ? "7d" : next === "30d" ? "30d" : "All"); }} aria-label="Performance period">{periods.map(item => <option key={item}>{item}</option>)}</select></span><strong className={periodPerformance === null ? "" : periodPerformance >= 0 ? "positive" : "negative"}>{periodPerformance === null ? "—" : `${periodPerformance >= 0 ? "+" : ""}${periodPerformance.toFixed(2)}%`}</strong><small>{periodPerformance === null ? "History unavailable" : "From chart history"}</small></article></div>{metricsOpen && <div className="full-token-metrics"><span>Circulating supply <b>{token.circulatingSupply?.toLocaleString() ?? "Not reported"}</b></span><span>Total supply <b>{token.totalSupply?.toLocaleString() ?? "Not reported"}</b></span><span>Liquidity <b>{compact(token.liquidity)}</b></span><span>Holders <b>{token.holders?.toLocaleString() ?? "Not reported"}</b></span></div>}</div>
   </section>;

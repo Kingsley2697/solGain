@@ -19,7 +19,7 @@ export function MobileDock({ active, activeToken }: { active: MobileSection; act
     return () => window.removeEventListener(activeTokenChanged, update);
   }, []);
   return <nav className="mobile-dock" aria-label="Mobile navigation">
-    <Link href="/" className={active === "markets" ? "dock-active" : ""}><LayoutGrid size={17} /><span>Markets</span></Link>
+    <Link href="/pairs" className={active === "markets" ? "dock-active" : ""}><LayoutGrid size={17} /><span>Markets</span></Link>
     <Link href={`/token/${chartToken}`} className={active === "chart" ? "dock-active" : ""}><ChartNoAxesCombined size={17} /><span>Chart</span></Link>
     <Link href="/portfolio" className={active === "portfolio" ? "dock-active" : ""}><Wallet size={17} /><span>Portfolio</span></Link>
     <Link href="/history" className={active === "history" ? "dock-active" : ""}><History size={17} /><span>History</span></Link>

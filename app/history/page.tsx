@@ -70,7 +70,7 @@ export default function HistoryPage() {
       <header className="portfolio-topbar history-topbar">
         <Link href="/" className="brand"><span className="brand-mark"><i /></span><span>SOL<span>GAIN</span></span></Link>
         <ThemeToggle />
-        <Link href="/" className="back-markets"><ArrowLeft size={14} /> Markets</Link>
+        <Link href="/pairs" className="back-markets"><ArrowLeft size={14} /> Markets</Link>
       </header>
       <section className="history-main">
         <div className="portfolio-heading">

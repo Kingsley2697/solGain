@@ -18,6 +18,7 @@ import { isNativeSolAddress } from "@/lib/token-identity";
 import { getTokenVerificationState } from "@/lib/token-verification";
 import { classifyTokenRisk } from "@/lib/token-risk";
 import { getEstimatedPriceImpactPercent, getPriceImpactPercent } from "@/lib/jupiter-quote";
+import { cancelJupiterLimitOrder, createJupiterLimitOrder, getJupiterLimitOrders } from "@/lib/jupiter-limit-orders";
 import PriceChart from "./PriceChart";
 import { TokenSearchModal } from "./TokenSearchModal";
 import { PoolAudit } from "@/components/pool-audit";
@@ -25,6 +26,7 @@ import { ShareAppButton } from "@/components/share-app-button";
 import { addExitOrder, exitOrdersChangedEvent, hasActiveExitLevels, readExitOrders, removeExitOrder, updateExitOrder, type ExitOrder, type ExitTarget, type ExitTargetId } from "@/lib/exit-orders";
 
 type TradeSide = "Buy" | "Sell";
+type ExecutionMode = "swap" | "limit";
 type TradingMode = "instant" | "strategy";
 type SimulationStatus = "checking" | "ready" | "unavailable" | "failed";
 const detailTabs = ["Overview", "Markets", "Activity", "Info"] as const;
@@ -82,6 +84,16 @@ function rawTokenAmount(value: string, decimals: number) {
   return amount > BigInt(0) ? amount.toString() : null;
 }
 
+function roundedRawAmount(value: number, decimals: number) {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return rawTokenAmount(value.toFixed(decimals), decimals);
+}
+
+function orderRows(payload: Record<string, unknown>) {
+  const rows = Array.isArray(payload.orders) ? payload.orders : Array.isArray(payload.data) ? payload.data : [];
+  return rows.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item));
+}
+
 function minimumAmount(amount: string, slippageBps: number) {
   return ((BigInt(amount) * BigInt(10_000 - slippageBps)) / BigInt(10_000)).toString();
 }
@@ -100,6 +112,13 @@ const defaultTargets = (price: number): TargetDraft[] => [
 
 function TradePanel({ token, risk, riskUnavailable, solUsd, poolTvl, onPoolTvlChange, verificationAcknowledgementRequired, verificationAcknowledged, onExitOrdersChange }: { token: MarketToken; risk: TokenRisk | null; riskUnavailable: boolean; solUsd: number | null; poolTvl: number | null; onPoolTvlChange: (value: number | null) => void; verificationAcknowledgementRequired: boolean; verificationAcknowledged: boolean; onExitOrdersChange: (orders: ExitOrder[]) => void }) {
   const { publicKey, signTransaction, connect } = useSolanaWallet();
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>("swap");
+  const [limitAmount, setLimitAmount] = useState("");
+  const [limitPrice, setLimitPrice] = useState(String(token.price));
+  const [limitExpiry, setLimitExpiry] = useState<"never" | "1h" | "24h" | "7d">("never");
+  const [limitOrders, setLimitOrders] = useState<Record<string, unknown>[]>([]);
+  const [limitOrdersError, setLimitOrdersError] = useState("");
+  const [limitOrdersBusy, setLimitOrdersBusy] = useState(false);
   const [side, setSide] = useState<TradeSide>("Buy");
   const [amount, setAmount] = useState("");
   const [slippage, setSlippage] = useState(100);
@@ -144,6 +163,28 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, poolTvl, onPoolTvlCh
     window.addEventListener("storage", sync);
     return () => { window.removeEventListener(exitOrdersChangedEvent, sync); window.removeEventListener("storage", sync); };
   }, [onExitOrdersChange, publicKey, token.address]);
+  useEffect(() => {
+    if (!publicKey) {
+      setLimitOrders([]);
+      setLimitOrdersError("");
+      return;
+    }
+    let active = true;
+    const refreshOrders = async () => {
+      try {
+        const payload = await getJupiterLimitOrders(publicKey);
+        if (active) {
+          setLimitOrders(orderRows(payload));
+          setLimitOrdersError("");
+        }
+      } catch (error) {
+        if (active) setLimitOrdersError(error instanceof Error ? error.message : "Could not load active limit orders.");
+      }
+    };
+    void refreshOrders();
+    const timer = window.setInterval(() => void refreshOrders(), 15_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [publicKey]);
   const clear = () => { setQuote(null); setSwapOrder(null); setSimulation(null); setAcknowledledged(false); setSignature(""); setQuotedAt(null); };
   const tokenDecimals = token.address === SOL_MINT ? 9 : risk?.decimals;
   const verificationState = getTokenVerificationState(token, risk);
@@ -371,8 +412,73 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, poolTvl, onPoolTvlCh
     catch (error) { setMessage(error instanceof Error ? error.message : "Swap failed. No transaction was sent if you rejected signing."); }
     finally { setBusy(false); }
   };
+  const limitInputDecimals = side === "Buy" ? 9 : tokenDecimals;
+  const limitOutputDecimals = side === "Buy" ? tokenDecimals : 9;
+  const limitOutputAmount = Number(limitAmount) > 0 && Number(limitPrice) > 0 && solUsd
+    ? side === "Buy" ? Number(limitAmount) * solUsd / Number(limitPrice) : Number(limitAmount) * Number(limitPrice) / solUsd
+    : null;
+  const submitLimitOrder = async () => {
+    setMessage("");
+    if (!publicKey) {
+      try { await connect(); } catch (error) { setMessage(error instanceof Error ? error.message : "Connect a wallet to create a limit order."); }
+      return;
+    }
+    if (!signTransaction) return setMessage("This wallet cannot sign transactions. Choose a wallet that supports transaction signing.");
+    if (side === "Buy" && verificationAcknowledgementRequired && !verificationAcknowledged) return setMessage("Acknowledge the token risk before creating a buy order.");
+    if (limitInputDecimals === undefined || limitOutputDecimals === undefined) return setMessage("Token metadata is still loading.");
+    const makingAmount = rawTokenAmount(limitAmount, limitInputDecimals);
+    const takingAmount = limitOutputAmount === null ? null : roundedRawAmount(limitOutputAmount, limitOutputDecimals);
+    const target = Number(limitPrice);
+    if (!makingAmount) return setMessage(`Enter a positive amount with no more than ${limitInputDecimals} decimal places.`);
+    if (!Number.isFinite(target) || target <= 0 || !takingAmount) return setMessage("Enter a valid target price and wait for the live SOL price.");
+    const expirySeconds = limitExpiry === "1h" ? 3_600 : limitExpiry === "24h" ? 86_400 : limitExpiry === "7d" ? 604_800 : null;
+    const inputMint = side === "Buy" ? SOL_MINT : token.address;
+    const outputMint = side === "Buy" ? token.address : SOL_MINT;
+    setBusy(true);
+    try {
+      const result = await createJupiterLimitOrder({
+        maker: publicKey,
+        payer: publicKey,
+        inputMint,
+        outputMint,
+        makingAmount,
+        takingAmount,
+        ...(expirySeconds ? { expiredAt: Math.floor(Date.now() / 1000) + expirySeconds } : {}),
+      }, signTransaction);
+      setMessage("Limit order transaction signed and submitted.");
+      const payload = await getJupiterLimitOrders(publicKey);
+      setLimitOrders(orderRows(payload));
+      if (typeof result.signature === "string") setSignature(result.signature);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Jupiter could not create the limit order.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const cancelLimitOrder = async (row: Record<string, unknown>) => {
+    if (!publicKey || !signTransaction) return setLimitOrdersError("Connect a transaction-signing wallet to cancel this order.");
+    const order = typeof row.publicKey === "string" ? row.publicKey : typeof row.order === "string" ? row.order : typeof row.id === "string" ? row.id : "";
+    if (!order) return setLimitOrdersError("Jupiter did not return an order address for cancellation.");
+    setLimitOrdersBusy(true);
+    setLimitOrdersError("");
+    try {
+      await cancelJupiterLimitOrder(order, publicKey, signTransaction);
+      setLimitOrders(current => current.filter(item => item !== row));
+    } catch (error) {
+      setLimitOrdersError(error instanceof Error ? error.message : "Jupiter could not cancel the limit order.");
+    } finally {
+      setLimitOrdersBusy(false);
+    }
+  };
+  const orderAmount = (row: Record<string, unknown>, key: "makingAmount" | "takingAmount") => {
+    const params = row.params && typeof row.params === "object" ? row.params as Record<string, unknown> : {};
+    const value = typeof row[key] === "string" ? row[key] : params[key];
+    return typeof value === "string" && /^\d+$/.test(value) ? value : null;
+  };
+  const orderIdentity = (row: Record<string, unknown>) => typeof row.publicKey === "string" ? row.publicKey : typeof row.order === "string" ? row.order : typeof row.id === "string" ? row.id : "";
   return <section className={`trade-panel ${swapOrder ? "order-ready" : "quote-preview"}`}>
-    <div className="panel-title"><strong>Swap</strong><span className="route-status"><i /> Jupiter route</span></div>
+    <div className="panel-title"><div className="execution-mode-tabs" role="group" aria-label="Execution type"><button type="button" className={executionMode === "swap" ? "selected" : ""} aria-pressed={executionMode === "swap"} onClick={() => setExecutionMode("swap")}>Swap</button><button type="button" className={executionMode === "limit" ? "selected" : ""} aria-pressed={executionMode === "limit"} onClick={() => setExecutionMode("limit")}>Limit</button></div><span className="route-status"><i /> {executionMode === "swap" ? "Jupiter route" : "Jupiter Trigger"}</span></div>
+    {executionMode === "swap" ? <>
     <div className="trade-tabs">{(["Buy", "Sell"] as const).map(item => <button key={item} type="button" aria-pressed={side === item} className={(side === item ? "active " : "") + item.toLowerCase()} onClick={() => { setSide(item); setAmount(item === "Buy" ? "" : "1000"); clear(); setMessage(""); }}>{item}</button>)}</div>
     <div className="amount-label"><span>You pay</span><span>{side === "Buy" ? "SOL" : token.symbol}</span></div>
     <div className="amount-input"><input type="number" min="0" step="any" value={amount} onChange={event => { setAmount(event.target.value); clear(); }} /><span>{side === "Buy" ? "SOL" : token.symbol}</span></div>
@@ -422,6 +528,32 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, poolTvl, onPoolTvlCh
     {!swapOrder && <button className={"swap-button preview-action " + side.toLowerCase()} onClick={() => { if (!quote) void requestQuote(); else void prepareSwap(); }} disabled={buyBlockedByVerification || busy || quoting || Boolean(publicKey && simulationStatus === "checking")}>{quoting ? "Fetching live quote..." : busy ? "Preparing Jupiter route..." : quote ? <><Wallet size={15} />{!publicKey ? "Connect wallet to simulate" : simulationStatus === "unavailable" ? "Retry simulation" : "Checking simulation..."}</> : "Request a quote"}</button>}
     <button className={"swap-button " + side.toLowerCase()} onClick={quote ? !publicKey || !signTransaction ? () => void prepareSwap() : simulationStatus === "ready" ? confirm : () => void requestQuote() : requestQuote} disabled={buyBlockedByVerification || busy || Boolean(quote && publicKey && !signTransaction) || Boolean(quote && simulationStatus === "ready" && (!simulation?.ok || !acknowledged || !quoteFresh))}>{busy ? (quote ? "Refreshing live route…" : "Fetching route…") : token.impersonates && verificationAcknowledged ? "Trade Impersonator Token" : quote ? !publicKey ? "Connect wallet to simulate" : !signTransaction ? "Wallet cannot sign" : simulationStatus === "ready" ? <><Wallet size={15} /> Confirm & sign</> : "Retry simulation" : "Get quote"}</button>
     {message && <p className="trade-message" role="alert">{message}</p>}{signature && <a className="trade-success" href={"https://solscan.io/tx/" + signature} target="_blank" rel="noreferrer">Swap confirmed <ExternalLink size={12} /></a>}
+    </> : <>
+      <div className="trade-tabs">{(["Buy", "Sell"] as const).map(item => <button key={item} type="button" aria-pressed={side === item} className={(side === item ? "active " : "") + item.toLowerCase()} onClick={() => { setSide(item); setLimitAmount(""); setMessage(""); }}>{item}</button>)}</div>
+      <div className="amount-label"><span>You pay</span><span>{side === "Buy" ? "SOL" : token.symbol}</span></div>
+      <div className="amount-input"><input aria-label="Limit input amount" type="number" min="0" step="any" value={limitAmount} onChange={event => setLimitAmount(event.target.value)} /><span>{side === "Buy" ? "SOL" : token.symbol}</span></div>
+      <div className="limit-price-label"><span>Target execution price</span><span>USD / {token.symbol}</span></div>
+      <div className="amount-input"><input aria-label="Target execution price" type="number" min="0" step="any" value={limitPrice} onChange={event => setLimitPrice(event.target.value)} /><span>USD</span></div>
+      <div className="limit-quick-prices">{[["Market", 0], ["-5%", -5], ["-10%", -10], ["+10%", 10], ["+25%", 25]].map(([label, percent]) => <button type="button" key={label} onClick={() => setLimitPrice(String(token.price * (1 + Number(percent) / 100)))}>{label}</button>)}</div>
+      <label className="limit-expiry"><span>Expiry</span><select value={limitExpiry} onChange={event => setLimitExpiry(event.target.value as typeof limitExpiry)}><option value="never">Never</option><option value="1h">1 Hour</option><option value="24h">24 Hours</option><option value="7d">7 Days</option></select></label>
+      <div className="limit-output"><span>Estimated output at target</span><strong>{limitOutputAmount === null ? "—" : limitOutputAmount.toLocaleString("en-US", { maximumFractionDigits: 9 })} {side === "Buy" ? token.symbol : "SOL"}</strong></div>
+      <p className="limit-disclaimer">Your wallet signs the order transaction. The target order is non-custodial; verify details in your wallet before approving.</p>
+      {message && <p className="trade-message" role="alert">{message}</p>}
+      <button type="button" className={"swap-button limit-submit " + side.toLowerCase()} onClick={() => void submitLimitOrder()} disabled={busy || (side === "Buy" && buyBlockedByVerification)}>{busy ? "Preparing wallet transaction…" : !publicKey ? "Connect wallet to create order" : "Create limit order"}</button>
+    </>}
+    <section className="open-limit-orders" aria-label="Open limit orders"><div className="open-limit-heading"><strong>Open Limit Orders</strong><span>{limitOrders.length}</span></div>{limitOrdersError && <p role="alert">{limitOrdersError}</p>}{!publicKey ? <small>Connect a wallet to view its active orders.</small> : limitOrders.length ? limitOrders.map((row, index) => {
+      const id = orderIdentity(row);
+      const inputMint = typeof row.inputMint === "string" ? row.inputMint : "";
+      const outputMint = typeof row.outputMint === "string" ? row.outputMint : "";
+      const making = orderAmount(row, "makingAmount");
+      const taking = orderAmount(row, "takingAmount");
+      const inputDecimals = inputMint === SOL_MINT ? 9 : inputMint === token.address ? tokenDecimals ?? 0 : 0;
+      const outputDecimals = outputMint === SOL_MINT ? 9 : outputMint === token.address ? tokenDecimals ?? 0 : 0;
+      const inputName = inputMint === SOL_MINT ? "SOL" : inputMint === token.address ? token.symbol : short(inputMint);
+      const outputName = outputMint === SOL_MINT ? "SOL" : outputMint === token.address ? token.symbol : short(outputMint);
+      const expiredAt = typeof row.expiredAt === "number" ? row.expiredAt * 1000 : null;
+      return <div className="open-limit-order" key={id || index}><div><strong>{inputName} → {outputName}</strong><small>{making === null ? "—" : formatTokenAmount(making, inputDecimals)} {inputName} → {taking === null ? "—" : formatTokenAmount(taking, outputDecimals)} {outputName}{expiredAt ? ` · Expires ${new Date(expiredAt).toLocaleString()}` : ""}</small></div><button type="button" onClick={() => void cancelLimitOrder(row)} disabled={limitOrdersBusy || !id}>{limitOrdersBusy ? "…" : "Cancel"}</button></div>;
+    }) : <small>No active Jupiter limit orders.</small>}</section>
   </section>;
 }
 
@@ -602,8 +734,8 @@ export default function TokenPage() {
     const refresh = window.setInterval(() => void load(), 60_000);
     return () => { active = false; window.clearInterval(refresh); };
   }, [tokenAddress]);
-  if (!token && loading) return <main className="token-loading"><ThemeToggle /><div className="loading-mark" /><strong>Loading token market</strong><span>Checking live market data</span><Link href="/">Back to markets</Link></main>;
-  if (!token) return <main className="token-loading"><ThemeToggle /><ShieldAlert size={26} /><strong>Token market unavailable</strong><span>This address could not be resolved to a tradeable Solana token.</span><Link href="/">Back to markets</Link></main>;
+  if (!token && loading) return <main className="token-loading"><ThemeToggle /><div className="loading-mark" /><strong>Loading token market</strong><span>Checking live market data</span><Link href="/pairs">Back to markets</Link></main>;
+  if (!token) return <main className="token-loading"><ThemeToggle /><ShieldAlert size={26} /><strong>Token market unavailable</strong><span>This address could not be resolved to a tradeable Solana token.</span><Link href="/pairs">Back to markets</Link></main>;
   const up = token.change >= 0;
   const verificationAcknowledgementRequired = getTokenVerificationState(token, risk).requiresAcknowledgement;
   const verificationAcknowledged = riskAcknowledgement.address === token.address && riskAcknowledgement.acknowledged;
@@ -638,7 +770,7 @@ export default function TokenPage() {
     <main className="token-page">
       <header className="token-topbar">
         <Link href="/" className="brand"><span className="brand-mark"><i /></span><span>SOL<span>GAIN</span></span></Link>
-        <nav><Link href="/">Markets</Link><Link href="/portfolio">Portfolio</Link><Link href="/watchlist">Watchlist</Link></nav>
+        <nav><Link href="/pairs">Markets</Link><Link href="/portfolio">Portfolio</Link><Link href="/watchlist">Watchlist</Link></nav>
         <div className="token-utilities">
           <button onClick={() => setSearchOpen(true)}><Search size={14} /> Search</button>
           <WatchlistButton address={token.address} />
@@ -646,7 +778,7 @@ export default function TokenPage() {
           <ThemeToggle />
           <button className="currency-toggle" onClick={() => setQuoteCurrency(value => value === "USD" ? "SOL" : "USD")}>{quoteCurrency}</button>
         </div>
-        <Link className="back-markets" href="/"><ArrowLeft size={14} /> Markets</Link>
+        <Link className="back-markets" href="/pairs"><ArrowLeft size={14} /> Markets</Link>
       </header>
       <nav className="token-subnav" aria-label="Token detail navigation">
         {detailTabs.map(item => (
@@ -655,7 +787,7 @@ export default function TokenPage() {
       </nav>
       <div className="token-layout">
         <div className="token-content">
-          <div className="token-crumb"><Link href="/">Markets</Link><span>/</span><strong>{token.symbol}</strong></div>
+          <div className="token-crumb"><Link href="/pairs">Markets</Link><span>/</span><strong>{token.symbol}</strong></div>
           <section className="token-hero" id="overview">
             <div className="hero-identity">
               <span className="token-mark hero-mark" style={{ "--token-color": token.color } as React.CSSProperties}>{token.symbol.slice(0, 2)}</span>
@@ -683,7 +815,7 @@ export default function TokenPage() {
               <button className={tradingMode === "strategy" ? "selected" : ""} onClick={() => setTradingMode("strategy")}><strong>Target / DCA</strong><small>Automate later with a limited Jupiter-managed deposit.</small></button>
             </div>
           </section>
-          <div hidden={tradingMode !== "instant"}><TradePanel token={token} risk={risk} riskUnavailable={riskUnavailable} solUsd={solUsd} poolTvl={poolTvl} onPoolTvlChange={setPoolTvl} verificationAcknowledgementRequired={verificationAcknowledgementRequired} verificationAcknowledged={verificationAcknowledged} onExitOrdersChange={handleExitOrdersChange} /></div>
+          <div hidden={tradingMode !== "instant"}><TradePanel key={token.address} token={token} risk={risk} riskUnavailable={riskUnavailable} solUsd={solUsd} poolTvl={poolTvl} onPoolTvlChange={setPoolTvl} verificationAcknowledgementRequired={verificationAcknowledgementRequired} verificationAcknowledged={verificationAcknowledged} onExitOrdersChange={handleExitOrdersChange} /></div>
           {tradingMode === "strategy" && <TriggerStrategy token={token} decimals={risk?.decimals} verificationAcknowledgementRequired={verificationAcknowledgementRequired} verificationAcknowledged={verificationAcknowledged} />}
           <TokenAlerts token={token} />
           <div id="info"><SafetyPanel token={token} risk={risk} unavailable={riskUnavailable} unavailableReason={riskUnavailableReason} poolTvl={poolTvl} /></div>

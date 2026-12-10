@@ -5,7 +5,6 @@ type NewsItem = { id: string; title: string; url: string; image: string | null; 
 type RecordValue = Record<string, unknown>;
 
 const ANALYST_NEWS = "https://pro-api.coingecko.com/api/v3/news?per_page=15";
-const COINDESK_RSS = "https://www.coindesk.com/arc/outboundfeeds/rss/";
 
 function record(value: unknown): RecordValue { return value !== null && typeof value === "object" && !Array.isArray(value) ? value as RecordValue : {}; }
 function text(value: unknown) { return typeof value === "string" ? value.trim() : ""; }
@@ -28,92 +27,32 @@ function normalizeAnalyst(payload: unknown): NewsItem[] {
   });
 }
 
-function decodeXml(value: string) {
-  return value
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&#x([0-9a-f]+);/gi, (_match, code: string) => {
-      const point = Number.parseInt(code, 16);
-      return point <= 0x10ffff ? String.fromCodePoint(point) : "";
-    })
-    .replace(/&#(\d+);/g, (_match, code: string) => {
-      const point = Number.parseInt(code, 10);
-      return point <= 0x10ffff ? String.fromCodePoint(point) : "";
-    })
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, "\"")
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, "&")
-    .trim();
-}
-
-function xmlTag(item: string, tag: string) {
-  const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = new RegExp(`<${escapedTag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escapedTag}>`, "i").exec(item);
-  return match ? decodeXml(match[1]) : "";
-}
-
-function normalizeCoinDeskRss(payload: string, focusCoin?: string): NewsItem[] {
-  const items = payload.match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/gi) ?? [];
-  return items.flatMap(item => {
-    const title = xmlTag(item, "title");
-    const url = xmlTag(item, "link");
-    if (!title || !/^https?:\/\//i.test(url)) return [];
-    const description = xmlTag(item, "description");
-    const categories = (item.match(/<category(?:\s[^>]*)?>[\s\S]*?<\/category>/gi) ?? [])
-      .map(category => decodeXml(category.replace(/^<category(?:\s[^>]*)?>|<\/category>$/gi, "")))
-      .join(" ");
-    const searchable = `${title} ${description} ${categories}`.toLowerCase();
-    const normalizedFocus = focusCoin?.replace(/-/g, " ").toLowerCase();
-    const matchesFocus = !normalizedFocus || (normalizedFocus === "solana"
-      ? /\bsolana\b|\bsol\b/i.test(searchable)
-      : searchable.includes(normalizedFocus));
-    if (!matchesFocus) return [];
-    const media = /<media:content\b[^>]*\burl=(?:"([^"]+)"|'([^']+)')[^>]*\/?>/i.exec(item);
-    const id = xmlTag(item, "guid") || url;
-    return [{
-      id,
-      title,
-      url,
-      image: media ? decodeXml(media[1] ?? media[2]) : null,
-      source_name: "CoinDesk",
-      posted_at: unix(xmlTag(item, "pubDate")),
-      related_coin_ids: normalizedFocus === "solana" ? ["solana"] : [],
-    }];
-  });
-}
-
 export async function GET(request: NextRequest) {
   if (!isSameOrigin(request)) return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   if (isRateLimited(request.headers, "coingecko-news", 30, 60_000)) return NextResponse.json({ error: "Too many news requests." }, { status: 429 });
   const coinId = validCoinGeckoSlug(request.nextUrl.searchParams.get("coin_id"));
   const coingeckoKey = (process.env.COINGECKO_PRO_API_KEY ?? "").trim();
-  if (coingeckoKey) {
-    const url = new URL(ANALYST_NEWS);
-    if (coinId) url.searchParams.set("coin_id", coinId);
-    try {
-      const response = await fetch(url, {
-        headers: { "x-cg-pro-api-key": coingeckoKey },
-        next: { revalidate: 120 },
-        signal: AbortSignal.timeout(3_500),
-      });
-      if (response.ok) {
-        const articles = normalizeAnalyst(await response.json());
-        if (articles.length) return NextResponse.json({ articles, source: "coingecko" }, { headers: { "Cache-Control": "s-maxage=120, stale-while-revalidate=240" } });
-      } else {
-        console.warn(`[news] CoinGecko Analyst news returned ${response.status}.`);
-      }
-    } catch (error) {
-      console.warn("[news] CoinGecko Analyst news request failed.", error);
-    }
+  if (!coingeckoKey) {
+    console.warn("[news] CoinGecko Pro API key is not configured.");
+    return NextResponse.json({ articles: [], source: "unavailable", error: "CoinGecko news is not configured." }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
+
+  const url = new URL(ANALYST_NEWS);
+  if (coinId) url.searchParams.set("coin_id", coinId);
   try {
-    const response = await fetch(COINDESK_RSS, { next: { revalidate: 300 }, signal: AbortSignal.timeout(4_000) });
-    if (!response.ok) throw new Error(`CoinDesk RSS returned ${response.status}`);
-    const articles = normalizeCoinDeskRss(await response.text(), coinId ?? undefined);
-    return NextResponse.json({ articles, source: "coindesk" }, { headers: { "Cache-Control": "s-maxage=300, stale-while-revalidate=600" } });
+    const response = await fetch(url, {
+      headers: { "x-cg-pro-api-key": coingeckoKey },
+      next: { revalidate: 120 },
+      signal: AbortSignal.timeout(3_500),
+    });
+    if (!response.ok) {
+      console.warn(`[news] CoinGecko Analyst news returned ${response.status}.`);
+      return NextResponse.json({ articles: [], source: "unavailable", error: "CoinGecko news is temporarily unavailable." }, { status: 502, headers: { "Cache-Control": "no-store" } });
+    }
+    const articles = normalizeAnalyst(await response.json());
+    return NextResponse.json({ articles, source: "coingecko" }, { headers: { "Cache-Control": "s-maxage=120, stale-while-revalidate=240" } });
   } catch (error) {
-    console.warn("[news] CoinDesk RSS fallback failed.", error);
-    return NextResponse.json({ articles: [], source: "unavailable", error: "Live news is temporarily unavailable." }, { status: 502 });
+    console.warn("[news] CoinGecko Analyst news request failed.", error);
+    return NextResponse.json({ articles: [], source: "unavailable", error: "CoinGecko news is temporarily unavailable." }, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
 }
