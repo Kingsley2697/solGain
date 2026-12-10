@@ -20,7 +20,7 @@ export default function LandingPage() {
 
   useEffect(() => {
     try {
-      if (window.localStorage.getItem(skipKey) === "true") {
+      if (window.location.pathname !== "/onboarding" && window.localStorage.getItem(skipKey) === "true") {
         router.replace("/pairs");
         return;
       }

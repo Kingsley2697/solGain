@@ -117,10 +117,18 @@ export default function PriceChart({ address, token, expandActivity = false, exi
     const chart = createChart(element, {
       width: element.clientWidth,
       height: element.clientHeight || 338,
-      layout: { background: { type: ColorType.Solid, color: background }, textColor: muted, fontFamily: monoFont },
+      layout: { background: { type: ColorType.Solid, color: background }, textColor: muted, fontFamily: monoFont, fontSize: element.clientWidth < 520 ? 9 : 10 },
       localization: { priceFormatter: (price: number) => formatPrice(price, precision) },
       grid: { vertLines: { color: showGrid ? grid : "transparent" }, horzLines: { color: showGrid ? grid : "transparent" } },
-      rightPriceScale: { borderColor: border, mode: logScale ? 1 : 0 },
+      rightPriceScale: {
+        borderColor: border,
+        mode: logScale ? 1 : 0,
+        autoScale: true,
+        alignLabels: true,
+        entireTextOnly: true,
+        minimumWidth: element.clientWidth < 520 ? (precision >= 6 ? 68 : 58) : (precision >= 6 ? 96 : 82),
+        scaleMargins: { top: 0.08, bottom: 0.08 },
+      },
       timeScale: { borderColor: border, timeVisible: true, secondsVisible: false },
       crosshair: {
         vertLine: { color: muted, labelBackgroundColor: themeColor("--surface-hover", "#2A2E39") },
