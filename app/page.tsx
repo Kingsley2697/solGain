@@ -8,8 +8,6 @@ import { fetchBirdeyeTokens, prefetchBirdeyeToken, readCachedBirdeyeTokens } fro
 import type { MarketToken } from "@/lib/market";
 import { ThemeToggle } from "@/components/theme-toggle";
 
-const skipKey = "solgain:skip-onboarding";
-
 export default function LandingPage() {
   const router = useRouter();
   const [loadingLiveToken, setLoadingLiveToken] = useState(false);
@@ -19,14 +17,6 @@ export default function LandingPage() {
   const marketLoadErrorRef = useRef("");
 
   useEffect(() => {
-    try {
-      if (window.location.pathname !== "/onboarding" && window.localStorage.getItem(skipKey) === "true") {
-        router.replace("/pairs");
-        return;
-      }
-    } catch {
-      // The landing page remains available when browser storage is disabled.
-    }
     const cachedTokens = readCachedBirdeyeTokens()?.value ?? [];
     marketTokensRef.current = cachedTokens;
     const candidate = cachedTokens.find(item => !item.impersonates && item.providerVerification !== "unverified");
@@ -51,14 +41,6 @@ export default function LandingPage() {
     });
     return () => { active = false; };
   }, [router]);
-
-  const rememberOnboardingChoice = () => {
-    try {
-      window.localStorage.setItem(skipKey, "true");
-    } catch {
-      // Navigation still works when browser storage is disabled.
-    }
-  };
 
   const exploreLiveToken = async () => {
     setLoadingLiveToken(true);
@@ -87,7 +69,7 @@ export default function LandingPage() {
     <header className="onboarding-header">
       <Link href="/" className="brand" aria-label="SolGain home"><span className="brand-mark"><i /></span><span>SOL<span>GAIN</span></span></Link>
       <div className="onboarding-header-actions">
-        <Link href="/pairs" prefetch className="onboarding-skip" onClick={rememberOnboardingChoice}>Don&apos;t show onboarding again <ChevronRight size={14} /></Link>
+        <Link href="/pairs" prefetch className="onboarding-skip">Go to market <ChevronRight size={14} /></Link>
         <ThemeToggle />
       </div>
     </header>
@@ -97,7 +79,7 @@ export default function LandingPage() {
         <h1>Trade with <span>clarity.</span><br />Not guesswork.</h1>
         <p className="onboarding-description">Real-time Solana token discovery, deterministic on-chain rug and bundle auditing, and non-custodial Jupiter execution — powered by CoinGecko market data.</p>
         <div className="onboarding-actions">
-          <Link href="/pairs" prefetch className="onboarding-primary" onClick={rememberOnboardingChoice}>Launch Terminal <ArrowRight size={16} /></Link>
+          <Link href="/pairs" prefetch className="onboarding-primary">Launch Terminal <ArrowRight size={16} /></Link>
           <button type="button" className="onboarding-secondary" onClick={() => void exploreLiveToken()} disabled={loadingLiveToken}><BarChart3 size={15} />{loadingLiveToken ? "Finding a live token…" : "Explore Live Token"}</button>
         </div>
         {liveTokenError && <p className="onboarding-live-error" role="status">{liveTokenError} <Link href="/pairs">Open pairs</Link></p>}
