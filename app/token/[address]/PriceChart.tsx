@@ -1,7 +1,7 @@
 "use client";
 
 import { AreaSeries, BaselineSeries, CandlestickSeries, ColorType, createChart, LineSeries, type IPriceLine, type UTCTimestamp } from "lightweight-charts";
-import { BarChart3, Crosshair, Expand, Magnet, Minus, MousePointer2, Ruler, Settings2, Trash2, TrendingUp, Type } from "lucide-react";
+import { BarChart3, ChartArea, ChartCandlestick, ChartLine, Crosshair, Expand, Magnet, Minus, MousePointer2, Ruler, Settings2, Trash2, TrendingUp, Type } from "lucide-react";
 import { useEffect, useRef, useState, type Dispatch, type FormEvent, type PointerEvent as ReactPointerEvent, type SetStateAction } from "react";
 import type { MarketToken } from "@/lib/market";
 import { useTheme } from "@/components/theme-provider";
@@ -68,6 +68,8 @@ export default function PriceChart({ address, token, expandActivity = false, exi
   const updateProfilePositionsRef = useRef<(() => void) | null>(null);
   const drawingStart = useRef<{ x: number; y: number } | null>(null);
   const coordinatePrice = useRef<((y: number) => number | null) | null>(null);
+  const coordinateY = useRef<((price: number) => number | null) | null>(null);
+  const candlePrices = useRef<number[]>([]);
   const [range, setRange] = useState<Range>("24h");
   const [chartType, setChartType] = useState<ChartType>("area");
   const [drawingTool, setDrawingTool] = useState<DrawingTool>("pointer");
@@ -136,6 +138,10 @@ export default function PriceChart({ address, token, expandActivity = false, exi
       const price = activeSeries.coordinateToPrice(y);
       return typeof price === "number" && Number.isFinite(price) ? price : null;
     } : null;
+    coordinateY.current = activeSeries ? (price: number) => {
+      const y = activeSeries.priceToCoordinate(price);
+      return typeof y === "number" && Number.isFinite(y) ? y : null;
+    } : null;
     let active = true; let hasData = false; let retryTimer: number | undefined; let abort: AbortController | undefined;
     let activeProfile = volumeProfile([]);
     let profileFrame: number | undefined;
@@ -166,6 +172,7 @@ export default function PriceChart({ address, token, expandActivity = false, exi
         if (!response.ok) throw new Error("Chart request failed");
         const payload = await response.json() as { data?: { items?: OhlcvItem[] } }; const candles = readCandles(payload.data?.items ?? []);
         if (!candles.length) throw new Error("No chart data"); if (!active) return;
+        candlePrices.current = Array.from(new Set(candles.flatMap(candle => [candle.open, candle.high, candle.low, candle.close])));
         activeProfile = volumeProfile(candles);
         setProfile(activeProfile);
         candleSeries?.setData(candles);
@@ -195,7 +202,7 @@ export default function PriceChart({ address, token, expandActivity = false, exi
     };
     void load();
     const observer = new ResizeObserver(entries => { const width = entries[0]?.contentRect.width; const height = entries[0]?.contentRect.height; if (width && height) { chart.applyOptions({ width, height }); updateProfilePositions(); } }); observer.observe(element);
-    return () => { active = false; abort?.abort(); if (retryTimer) window.clearTimeout(retryTimer); if (profileFrame !== undefined) window.cancelAnimationFrame(profileFrame); if (updateProfilePositionsRef.current === updateProfilePositions) updateProfilePositionsRef.current = null; coordinatePrice.current = null; observer.disconnect(); timeScale.unsubscribeVisibleLogicalRangeChange(updateProfilePositions); timeScale.unsubscribeSizeChange(updateProfilePositions); element.removeEventListener("wheel", updateProfilePositions); element.removeEventListener("pointerup", updateProfilePositions); element.removeEventListener("touchend", updateProfilePositions); if (livePriceLineRef.current && activeSeries) activeSeries.removePriceLine(livePriceLineRef.current); livePriceLineRef.current = null; chart.remove(); };
+    return () => { active = false; abort?.abort(); if (retryTimer) window.clearTimeout(retryTimer); if (profileFrame !== undefined) window.cancelAnimationFrame(profileFrame); if (updateProfilePositionsRef.current === updateProfilePositions) updateProfilePositionsRef.current = null; coordinatePrice.current = null; coordinateY.current = null; candlePrices.current = []; observer.disconnect(); timeScale.unsubscribeVisibleLogicalRangeChange(updateProfilePositions); timeScale.unsubscribeSizeChange(updateProfilePositions); element.removeEventListener("wheel", updateProfilePositions); element.removeEventListener("pointerup", updateProfilePositions); element.removeEventListener("touchend", updateProfilePositions); if (livePriceLineRef.current && activeSeries) activeSeries.removePriceLine(livePriceLineRef.current); livePriceLineRef.current = null; chart.remove(); };
   }, [address, chartType, range, showBaseline, showGrid, logScale, theme, token.change, token.price, period, exitOrders]);
 
   const up = token.change >= 0;
@@ -215,8 +222,24 @@ export default function PriceChart({ address, token, expandActivity = false, exi
   const chartTypeLabel = chartType === "hollow-candles" ? "Hollow candles" : chartType === "candles" ? "Candles" : chartType === "line" ? "Line" : "Area";
   const drawingPoint = (event: ReactPointerEvent<SVGSVGElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
-    const snap = (value: number) => magnetEnabled ? Math.round(value * 100) / 100 : value;
-    return { x: Math.max(0, Math.min(1, snap((event.clientX - bounds.left) / bounds.width))), y: Math.max(0, Math.min(1, snap((event.clientY - bounds.top) / bounds.height))) };
+    const x = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width));
+    const rawY = event.clientY - bounds.top;
+    let y = rawY;
+    if (magnetEnabled) {
+      let closestY: number | null = null;
+      let closestDistance = 18;
+      for (const price of candlePrices.current) {
+        const coordinate = coordinateY.current?.(price);
+        if (coordinate === null || coordinate === undefined) continue;
+        const distance = Math.abs(coordinate - rawY);
+        if (distance < closestDistance) {
+          closestDistance = distance;
+          closestY = coordinate;
+        }
+      }
+      if (closestY !== null) y = closestY;
+    }
+    return { x, y: Math.max(0, Math.min(1, y / bounds.height)) };
   };
   const startDrawing = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (drawingTool === "pointer") return;
@@ -274,7 +297,14 @@ export default function PriceChart({ address, token, expandActivity = false, exi
     <div className="chart-heading"><div><strong>Price action</strong><span>USD · {range} view · {chartTypeLabel}</span></div><div className="chart-controls"><div className="chart-ranges" role="tablist" aria-label="Chart timeframe">{ranges.map(item => <button key={item} role="tab" aria-selected={range === item} className={range === item ? "selected" : ""} onClick={() => setRange(item)}>{item}</button>)}</div><div className="chart-settings"><button type="button" aria-label="Chart settings" onClick={() => setSettingsOpen(value => !value)}><Settings2 size={14} /></button>{settingsOpen && <div className="chart-settings-menu">{settingRows.map(([label, checked, setChecked]) => <label key={label}><span>{label}</span><input type="checkbox" checked={checked} onChange={event => setChecked(event.target.checked)} /></label>)}</div>}</div></div></div>
     <div className={"chart-wrap " + (fullscreen ? "chart-fullscreen" : "")}>
       <aside className="chart-tool-rail" aria-label="Chart tools">
-        <div className="chart-tool-group" role="group" aria-label="Chart style">{(["candles", "hollow-candles", "line", "area"] as const).map((type, index) => <button type="button" key={type} title={["Candles", "Hollow Candles", "Line", "Area"][index]} aria-label={["Candles", "Hollow Candles", "Line", "Area"][index]} aria-pressed={chartType === type} className={chartType === type ? "selected" : ""} onClick={() => setChartType(type)}><span>{["C", "H", "L", "A"][index]}</span></button>)}</div>
+        <div className="chart-tool-group" role="group" aria-label="Chart style">
+          {([
+            ["candles", "Candles", ChartCandlestick],
+            ["hollow-candles", "Hollow Candles", ChartCandlestick],
+            ["line", "Line", ChartLine],
+            ["area", "Area", ChartArea],
+          ] as const).map(([type, title, Icon]) => <button type="button" key={type} title={title} aria-label={title} aria-pressed={chartType === type} className={chartType === type ? "selected" : ""} onClick={() => setChartType(type)}><Icon size={15} /></button>)}
+        </div>
         <div className="chart-tool-divider" />
         <div className="chart-tool-group" role="group" aria-label="Drawing tools">
           <button type="button" title="Crosshair / Pointer" aria-label="Crosshair / Pointer" aria-pressed={drawingTool === "pointer"} className={drawingTool === "pointer" ? "selected" : ""} onClick={() => setDrawingTool("pointer")}><MousePointer2 size={15} /><Crosshair size={10} /></button>

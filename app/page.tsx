@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, BarChart3, Check, ChevronRight, ShieldCheck, Zap } from "lucide-react";
-import { useEffect, useState } from "react";
-import { fetchBirdeyeTokens } from "@/lib/birdeye";
+import { useEffect, useRef, useState } from "react";
+import { fetchBirdeyeTokens, prefetchBirdeyeToken, readCachedBirdeyeTokens } from "@/lib/birdeye";
+import type { MarketToken } from "@/lib/market";
 import { ThemeToggle } from "@/components/theme-toggle";
 
 const skipKey = "solgain:skip-onboarding";
@@ -13,32 +14,68 @@ export default function LandingPage() {
   const router = useRouter();
   const [loadingLiveToken, setLoadingLiveToken] = useState(false);
   const [liveTokenError, setLiveTokenError] = useState("");
+  const marketTokensRef = useRef<MarketToken[]>([]);
+  const marketRequestRef = useRef<Promise<MarketToken[]> | null>(null);
+  const marketLoadErrorRef = useRef("");
 
   useEffect(() => {
     try {
-      if (window.localStorage.getItem(skipKey) === "true") router.replace("/pairs");
+      if (window.localStorage.getItem(skipKey) === "true") {
+        router.replace("/pairs");
+        return;
+      }
     } catch {
       // The landing page remains available when browser storage is disabled.
     }
+    const cachedTokens = readCachedBirdeyeTokens()?.value ?? [];
+    marketTokensRef.current = cachedTokens;
+    const candidate = cachedTokens.find(item => !item.impersonates && item.providerVerification !== "unverified");
+    if (candidate) {
+      router.prefetch(`/token/${candidate.address}`);
+      void prefetchBirdeyeToken(candidate.address);
+    }
+    let active = true;
+    marketRequestRef.current = fetchBirdeyeTokens({ limit: 50 }).then(tokens => {
+      if (active) {
+        marketTokensRef.current = tokens;
+        const firstToken = tokens.find(item => !item.impersonates && item.providerVerification !== "unverified");
+        if (firstToken) {
+          router.prefetch(`/token/${firstToken.address}`);
+          void prefetchBirdeyeToken(firstToken.address);
+        }
+      }
+      return tokens;
+    }).catch(error => {
+      marketLoadErrorRef.current = error instanceof Error ? error.message : "Live token discovery is unavailable.";
+      return [];
+    });
+    return () => { active = false; };
   }, [router]);
 
-  const skipOnboarding = () => {
+  const rememberOnboardingChoice = () => {
     try {
       window.localStorage.setItem(skipKey, "true");
     } catch {
       // Navigation still works when browser storage is disabled.
     }
-    router.push("/pairs");
   };
 
   const exploreLiveToken = async () => {
     setLoadingLiveToken(true);
     setLiveTokenError("");
     try {
-      const tokens = await fetchBirdeyeTokens({ limit: 50 });
+      const cachedCandidate = marketTokensRef.current.find(item => !item.impersonates && item.providerVerification !== "unverified");
+      if (cachedCandidate) {
+        const path = `/token/${cachedCandidate.address}`;
+        router.push(path);
+        return;
+      }
+      const tokens = await (marketRequestRef.current ?? fetchBirdeyeTokens({ limit: 50 }));
       const token = tokens.find(item => !item.impersonates && item.providerVerification !== "unverified");
-      if (token) router.push(`/token/${token.address}`);
-      else setLiveTokenError("No verified live tokens are available right now. Launch the terminal to browse all pairs.");
+      if (token) {
+        const path = `/token/${token.address}`;
+        router.push(path);
+      } else setLiveTokenError(marketLoadErrorRef.current || "No verified live tokens are available right now. Launch the terminal to browse all pairs.");
     } catch (error) {
       setLiveTokenError(error instanceof Error ? error.message : "Live token discovery is unavailable. Launch the terminal to retry.");
     } finally {
@@ -50,7 +87,7 @@ export default function LandingPage() {
     <header className="onboarding-header">
       <Link href="/" className="brand" aria-label="SolGain home"><span className="brand-mark"><i /></span><span>SOL<span>GAIN</span></span></Link>
       <div className="onboarding-header-actions">
-        <button type="button" className="onboarding-skip" onClick={skipOnboarding}>Don&apos;t show onboarding again <ChevronRight size={14} /></button>
+        <Link href="/pairs" prefetch className="onboarding-skip" onClick={rememberOnboardingChoice}>Don&apos;t show onboarding again <ChevronRight size={14} /></Link>
         <ThemeToggle />
       </div>
     </header>
@@ -60,7 +97,7 @@ export default function LandingPage() {
         <h1>Trade with <span>clarity.</span><br />Not guesswork.</h1>
         <p className="onboarding-description">Real-time Solana token discovery, deterministic on-chain rug and bundle auditing, and non-custodial Jupiter execution — powered by CoinGecko market data.</p>
         <div className="onboarding-actions">
-          <button type="button" className="onboarding-primary" onClick={skipOnboarding}>Launch Terminal <ArrowRight size={16} /></button>
+          <Link href="/pairs" prefetch className="onboarding-primary" onClick={rememberOnboardingChoice}>Launch Terminal <ArrowRight size={16} /></Link>
           <button type="button" className="onboarding-secondary" onClick={() => void exploreLiveToken()} disabled={loadingLiveToken}><BarChart3 size={15} />{loadingLiveToken ? "Finding a live token…" : "Explore Live Token"}</button>
         </div>
         {liveTokenError && <p className="onboarding-live-error" role="status">{liveTokenError} <Link href="/pairs">Open pairs</Link></p>}
