@@ -1,17 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PublicKey } from "@solana/web3.js";
-import { createClient } from "@supabase/supabase-js";
 import { exceedsContentLength, isRateLimited, isSameOrigin } from "@/lib/api-security";
+import { createSupabaseServiceClient } from "@/lib/supabase-server";
 import { readWalletSession, SESSION_COOKIE } from "@/lib/wallet-auth";
 
 export const runtime = "nodejs";
-
-function serverClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SECRET_KEY;
-  if (!url || !key) return null;
-  return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
-}
 
 function authorize(request: NextRequest, owner: string) {
   try { new PublicKey(owner); } catch { return { error: NextResponse.json({ error: "Invalid Solana wallet address." }, { status: 400 }) }; }
@@ -19,7 +12,7 @@ function authorize(request: NextRequest, owner: string) {
     const session = readWalletSession(request.cookies.get(SESSION_COOKIE)?.value);
     if (!session || session.address !== owner) return { error: NextResponse.json({ error: "Wallet signature is required." }, { status: 401 }) };
   } catch { return { error: NextResponse.json({ error: "Wallet sign-in is not configured." }, { status: 503 }) }; }
-  const supabase = serverClient();
+  const supabase = createSupabaseServiceClient();
   if (!supabase) return { error: NextResponse.json({ error: "Watchlist sync is not configured." }, { status: 503 }) };
   return { supabase };
 }

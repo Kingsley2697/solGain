@@ -51,6 +51,19 @@ type TokenRisk = {
 const short = (value: string) => value.slice(0, 5) + "…" + value.slice(-5);
 const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 }).format(value);
 const quoteTtlMs = 30_000;
+const riskCacheKey = (address: string) => `solgain:token-risk:${address}`;
+
+function readLocalRisk(address: string): TokenRisk | null {
+  try {
+    const risk: unknown = JSON.parse(window.localStorage.getItem(riskCacheKey(address)) ?? "null");
+    return risk && typeof risk === "object" && "score" in risk && "holders" in risk ? risk as TokenRisk : null;
+  } catch { return null; }
+}
+
+function writeLocalRisk(address: string, risk: TokenRisk) {
+  try { window.localStorage.setItem(riskCacheKey(address), JSON.stringify(risk)); }
+  catch { /* Risk data remains available for this session even if storage is unavailable. */ }
+}
 
 function simulationFailureStatus(simulation: SwapSimulation): SimulationStatus {
   const code = simulation.diagnostics?.code;
@@ -727,6 +740,7 @@ export default function TokenPage() {
   }, []);
   useEffect(() => {
     if (!tokenAddress) return;
+    const localRisk = readLocalRisk(tokenAddress);
     let active = true;
     const load = async () => {
       const results = await Promise.allSettled([
@@ -742,18 +756,20 @@ export default function TokenPage() {
       const [riskResult, intelligenceResult] = results;
       if (riskResult.status === "fulfilled") {
         setRisk(riskResult.value);
+        writeLocalRisk(tokenAddress, riskResult.value);
         setRiskUnavailable(false);
         setRiskUnavailableReason("");
       } else {
+        if (localRisk) setRisk(localRisk);
         setRiskUnavailable(true);
-        setRiskUnavailableReason(riskResult.reason instanceof Error ? riskResult.reason.message : "Safety data could not be retrieved.");
+        setRiskUnavailableReason(localRisk ? "Live safety data is unavailable; showing this browser's last saved scan." : riskResult.reason instanceof Error ? riskResult.reason.message : "Safety data could not be retrieved.");
       }
       if (intelligenceResult.status === "fulfilled") {
         setWalletIntelligence(intelligenceResult.value);
         setWalletIntelligenceError("");
       } else setWalletIntelligenceError(intelligenceResult.reason instanceof Error ? intelligenceResult.reason.message : "Wallet intelligence could not be retrieved.");
     };
-    setRisk(null); setRiskUnavailable(false); setRiskUnavailableReason(""); setWalletIntelligence(null); setWalletIntelligenceError(""); setWalletIntelligenceLoading(true);
+    setRisk(localRisk); setRiskUnavailable(false); setRiskUnavailableReason(""); setWalletIntelligence(null); setWalletIntelligenceError(""); setWalletIntelligenceLoading(true);
     void load().finally(() => { if (active) setWalletIntelligenceLoading(false); });
     const refresh = window.setInterval(() => void load(), 60_000);
     return () => { active = false; window.clearInterval(refresh); };

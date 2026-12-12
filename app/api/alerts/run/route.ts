@@ -1,18 +1,12 @@
-import { createClient } from "@supabase/supabase-js";
 import * as webpush from "web-push";
 import { NextRequest, NextResponse } from "next/server";
 import { decryptAlertDestination } from "@/lib/alert-crypto";
 import type { AlertChannels, AlertCondition, AlertDestination } from "@/lib/alerts";
+import { createSupabaseServiceClient } from "@/lib/supabase-server";
 
 export const runtime = "nodejs";
 type AlertRow = { id: string; wallet_address: string; token_address: string; condition_type: AlertCondition; target_value: number; channels: AlertChannels; destination_ciphertext: string | null; last_observed_value: number | null; last_triggered_at: string | null };
 type Market = { price: number; liquidity: number; volume: number };
-
-function database() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SECRET_KEY;
-  return url && key ? createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }) : null;
-}
 
 async function market(address: string): Promise<Market | null> {
   const key = process.env.BIRDEYE_API_KEY;
@@ -50,9 +44,9 @@ export async function GET(request: NextRequest) {
   // non-Vercel schedulers and local worker tests.
   const cronSecret = process.env.CRON_SECRET ?? process.env.ALERT_CRON_SECRET;
   if (!cronSecret || request.headers.get("authorization") !== `Bearer ${cronSecret}`) return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
-  const supabase = database();
+  const supabase = createSupabaseServiceClient();
   if (!supabase) return NextResponse.json({ error: "Alert storage is not configured." }, { status: 503 });
-  const { data, error } = await supabase.from("wallet_alerts").select("id,wallet_address,token_address,condition_type,target_value,channels,destination_ciphertext,last_observed_value,last_triggered_at").eq("active", true).limit(200);
+  const { data, error } = await supabase.from("user_alerts").select("id,wallet_address,token_address,condition_type,target_value,channels,destination_ciphertext,last_observed_value,last_triggered_at").eq("active", true).limit(200);
   if (error) return NextResponse.json({ error: error.message }, { status: 502 });
   const cache = new Map<string, Market | null>();
   let triggered = 0;
@@ -65,7 +59,7 @@ export async function GET(request: NextRequest) {
       current = alert.condition_type === "liquidity_below" ? value?.liquidity ?? NaN : alert.condition_type === "volume_above" ? value?.volume ?? NaN : value?.price ?? NaN;
     }
     const fires = matched(alert.condition_type, current, Number(alert.target_value), alert.last_observed_value);
-    await supabase.from("wallet_alerts").update({ last_observed_value: current, updated_at: new Date().toISOString(), ...(fires ? { last_triggered_at: new Date().toISOString() } : {}) }).eq("id", alert.id);
+    await supabase.from("user_alerts").update({ last_observed_value: current, updated_at: new Date().toISOString(), ...(fires ? { last_triggered_at: new Date().toISOString() } : {}) }).eq("id", alert.id);
     if (!fires) continue;
     triggered += 1;
     try {
@@ -73,8 +67,8 @@ export async function GET(request: NextRequest) {
       const title = "SolGain market alert";
       const body = `${alert.condition_type.replace(/_/g, " ")}: ${current.toLocaleString("en-US", { maximumFractionDigits: 8 })} (target ${Number(alert.target_value).toLocaleString()})`;
       const outcomes = await deliver(alert.channels, destination, title, body, `/token/${alert.token_address}`);
-      if (outcomes.length) await supabase.from("wallet_alert_deliveries").insert(outcomes.map(outcome => ({ alert_id: alert.id, channel: outcome.channel, observed_value: current, status: outcome.status, detail: outcome.detail ?? null })));
-    } catch (error) { await supabase.from("wallet_alert_deliveries").insert({ alert_id: alert.id, channel: "worker", observed_value: current, status: "failed", detail: error instanceof Error ? error.message.slice(0, 180) : "Delivery configuration failed" }); }
+      if (outcomes.length) await supabase.from("user_alert_deliveries").insert(outcomes.map(outcome => ({ alert_id: alert.id, channel: outcome.channel, observed_value: current, status: outcome.status, detail: outcome.detail ?? null })));
+    } catch (error) { await supabase.from("user_alert_deliveries").insert({ alert_id: alert.id, channel: "worker", observed_value: current, status: "failed", detail: error instanceof Error ? error.message.slice(0, 180) : "Delivery configuration failed" }); }
   }
   return NextResponse.json({ processed: data?.length ?? 0, triggered }, { headers: { "Cache-Control": "no-store" } });
 }

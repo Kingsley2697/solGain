@@ -3,20 +3,27 @@
 import Link from "next/link";
 import { ArrowDownRight, ArrowUpRight, RefreshCw, ShieldAlert, Star, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useSolanaWallet } from "@/components/wallet-provider";
+import { ensureWalletSession } from "@/lib/wallet-auth-client";
 import { fetchWalletIntelligence, type WalletActivity, type WalletIntelligenceData, type WhaleActivity } from "@/lib/wallet-intelligence";
 
 type WhaleSide = "all" | "buy" | "sell";
 type WhaleUnit = "SOL" | "tokens";
-const watchlistKey = "solgain:wallet-watchlist:v1";
+const legacyWatchlistKey = "solgain:wallet-watchlist:v1";
+const watchlistKey = (owner: string | null) => `solgain:watched-wallets:${owner ?? "local"}`;
 const shortAddress = (address: string) => address.length > 22 ? `${address.slice(0, 7)}…${address.slice(-5)}` : address;
 
-function readWatchlist(): string[] {
+function readWatchlist(owner: string | null): string[] {
   try {
-    const stored: unknown = JSON.parse(window.localStorage.getItem(watchlistKey) ?? "[]");
+    const stored: unknown = JSON.parse(window.localStorage.getItem(watchlistKey(owner)) ?? window.localStorage.getItem(legacyWatchlistKey) ?? "[]");
     return Array.isArray(stored) ? stored.filter((item): item is string => typeof item === "string") : [];
   } catch {
     return [];
   }
+}
+
+function writeWatchlist(owner: string | null, wallets: string[]) {
+  window.localStorage.setItem(watchlistKey(owner), JSON.stringify(wallets));
 }
 
 function WalletAddress({ address }: { address: string }) {
@@ -52,6 +59,7 @@ function WhaleRow({ row }: { row: WhaleActivity }) {
 }
 
 export function WalletIntelligence({ mint, data: suppliedData, dataLoading, errorMessage, compact = false }: { mint?: string; data?: WalletIntelligenceData | null; dataLoading?: boolean; errorMessage?: string; compact?: boolean }) {
+  const { publicKey, signMessage } = useSolanaWallet();
   const [data, setData] = useState<WalletIntelligenceData | null>(suppliedData ?? null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(dataLoading ?? !suppliedData);
@@ -63,7 +71,7 @@ export function WalletIntelligence({ mint, data: suppliedData, dataLoading, erro
   const [minimumSize, setMinimumSize] = useState("");
   const [search, setSearch] = useState("");
 
-  useEffect(() => { setWatchlist(readWatchlist()); }, []);
+  useEffect(() => { setWatchlist(readWatchlist(publicKey)); }, [publicKey]);
   useEffect(() => {
     if (suppliedData !== undefined) {
       setData(suppliedData);
@@ -119,8 +127,37 @@ export function WalletIntelligence({ mint, data: suppliedData, dataLoading, erro
   const toggleWatch = (address: string) => {
     const next = watched.has(address) ? watchlist.filter(item => item !== address) : [...watchlist, address];
     setWatchlist(next);
-    try { window.localStorage.setItem(watchlistKey, JSON.stringify(next)); }
+    try { writeWatchlist(publicKey, next); }
     catch { setError("Wallet watchlist could not be saved in this browser."); }
+    if (!publicKey || !signMessage) return;
+    void (async () => {
+      try {
+        if (!await ensureWalletSession(publicKey, signMessage)) return;
+        const response = await fetch(`/api/watched-wallets/${encodeURIComponent(publicKey)}`, {
+          method: watched.has(address) ? "DELETE" : "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ watchedWallet: address }),
+        });
+        if (!response.ok && response.status !== 503) {
+          const payload = await response.json().catch(() => ({})) as { error?: string };
+          setError(payload.error ?? "Watched wallet was saved only in this browser.");
+          return;
+        }
+        if (response.ok) {
+          const remote = await fetch(`/api/watched-wallets/${encodeURIComponent(publicKey)}`, { cache: "no-store" });
+          const payload = await remote.json().catch(() => ({})) as { wallets?: string[] };
+          if (remote.ok && Array.isArray(payload.wallets)) {
+            setWatchlist(current => {
+              const merged = Array.from(new Set([...current, ...payload.wallets!]));
+              try { writeWatchlist(publicKey, merged); } catch { /* In-memory state remains usable. */ }
+              return merged;
+            });
+          }
+        }
+      } catch {
+        // The local copy was already saved and remains the offline fallback.
+      }
+    })();
   };
 
   const refresh = async () => {

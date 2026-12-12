@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { isRateLimited } from "@/lib/api-security";
 import { isNativeSolAddress } from "@/lib/token-identity";
 import { getSolanaRpcUrls } from "@/lib/solana-rpc";
+import { createSupabaseServiceClient } from "@/lib/supabase-server";
 
 type RugCheckReport = {
   score_normalized?: number;
@@ -12,6 +13,8 @@ type RugCheckReport = {
   markets?: { lp?: { lpLockedPct?: unknown; lpBurnedPct?: unknown; lpLockedUSD?: unknown } }[];
 };
 type CheckDiagnostic = { code: "rpc_rate_limited" | "rpc_unavailable" | "provider_rate_limited" | "provider_unavailable"; message: string };
+type RiskSnapshot = Record<string, unknown>;
+const snapshotTtlMs = 5 * 60_000;
 
 class InvalidMintAccountError extends Error {}
 
@@ -62,6 +65,10 @@ function reportDiagnostic(response: Response | null, failed: boolean): CheckDiag
   return { code: "provider_unavailable", message: "RugCheck did not complete the liquidity and holder lookup." };
 }
 
+function validSnapshot(value: unknown): value is RiskSnapshot {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
 export async function GET(request: Request, { params }: { params: Promise<{ address: string }> }) {
   const { address } = await params;
   try {
@@ -73,6 +80,18 @@ export async function GET(request: Request, { params }: { params: Promise<{ addr
     try { mint = new PublicKey(address); }
     catch { return NextResponse.json({ error: "Invalid Solana address.", diagnostics: { code: "invalid_address" } }, { status: 400 }); }
     if (isRateLimited(request.headers, "rugcheck", 30, 60_000)) return NextResponse.json({ error: "Too many safety scans. Please wait a minute." }, { status: 429 });
+    const supabase = createSupabaseServiceClient();
+    let staleSnapshot: RiskSnapshot | null = null;
+    if (supabase) {
+      const { data } = await supabase.from("token_risk_snapshots").select("snapshot,observed_at").eq("token_address", mint.toBase58()).maybeSingle();
+      if (validSnapshot(data?.snapshot)) {
+        staleSnapshot = data.snapshot;
+        const observedAt = new Date(data.observed_at).getTime();
+        if (Number.isFinite(observedAt) && Date.now() - observedAt < snapshotTtlMs) {
+          return NextResponse.json(staleSnapshot, { headers: { "Cache-Control": "private, max-age=60", "X-Risk-Snapshot": "fresh" } });
+        }
+      }
+    }
     const [mintResult, reportResult] = await Promise.allSettled([
       getMintInfo(mint),
       fetch(`https://api.rugcheck.xyz/v1/tokens/${mint.toBase58()}/report`, { cache: "no-store", signal: AbortSignal.timeout(8_000) }),
@@ -86,6 +105,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ addr
     // unavailable. Authority status and LP status describe different data and
     // must stay independently observable in the UI.
     if (!parsed && !report) {
+      if (staleSnapshot) return NextResponse.json(staleSnapshot, { headers: { "Cache-Control": "private, max-age=30", "X-Risk-Snapshot": "stale" } });
       const diagnostic = authorityDiagnostic ?? liquidityDiagnostic ?? { code: "rpc_unavailable" as const, message: "Neither safety data source returned a result." };
       return NextResponse.json({ error: "Safety data is temporarily unavailable.", diagnostics: diagnostic }, { status: 503 });
     }
@@ -111,7 +131,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ addr
     const lockedPct = securedLiquidity.length ? Math.max(...securedLiquidity) : undefined;
     const reportedScore = report?.score_normalized ?? report?.score_normalised;
     const score = typeof reportedScore === "number" && Number.isFinite(reportedScore) ? Math.max(0, Math.min(100, Math.round(reportedScore))) : null;
-    return NextResponse.json({
+    const snapshot = {
       assetKind: "spl-token", scanStatus: parsed && report ? "complete" : parsed ? "mint-only" : "report-only",
       score,
       liquidityLocked: lockedPct === undefined ? undefined : lockedPct >= 95,
@@ -127,7 +147,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ addr
         ...(authorityDiagnostic ? { authority: authorityDiagnostic } : {}),
         ...(liquidityDiagnostic ? { liquidity: liquidityDiagnostic } : {}),
       },
-    });
+    };
+    if (supabase) {
+      const { error } = await supabase.from("token_risk_snapshots").upsert({ token_address: mint.toBase58(), snapshot, observed_at: new Date().toISOString() });
+      if (error) console.error("Could not cache token risk snapshot.", error.message);
+    }
+    return NextResponse.json(snapshot, { headers: { "Cache-Control": "private, max-age=60" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unable to scan token risk.";
     const invalidMint = error instanceof InvalidMintAccountError;

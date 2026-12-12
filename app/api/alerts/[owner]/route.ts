@@ -1,23 +1,17 @@
 import { PublicKey } from "@solana/web3.js";
-import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 import { alertConditions, type AlertChannels, type AlertCondition, type AlertDestination } from "@/lib/alerts";
 import { encryptAlertDestination } from "@/lib/alert-crypto";
 import { exceedsContentLength, isRateLimited, isSameOrigin } from "@/lib/api-security";
+import { createSupabaseServiceClient } from "@/lib/supabase-server";
 import { readWalletSession, SESSION_COOKIE } from "@/lib/wallet-auth";
 
 export const runtime = "nodejs";
 
-function client() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SECRET_KEY;
-  return url && key ? createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }) : null;
-}
-
 function authorize(request: NextRequest, owner: string) {
   try { new PublicKey(owner); } catch { return null; }
   try { if (readWalletSession(request.cookies.get(SESSION_COOKIE)?.value)?.address !== owner) return null; } catch { return null; }
-  return client();
+  return createSupabaseServiceClient();
 }
 
 function validDestination(channels: AlertChannels, destination: AlertDestination) {
@@ -30,7 +24,7 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   const { owner } = await params;
   const supabase = authorize(request, owner);
   if (!supabase) return NextResponse.json({ error: "Wallet signature and alert storage configuration are required." }, { status: 401 });
-  const { data, error } = await supabase.from("wallet_alerts").select("id,wallet_address,token_address,condition_type,target_value,channels,active,last_observed_value,last_triggered_at,created_at").eq("wallet_address", owner).order("created_at", { ascending: false });
+  const { data, error } = await supabase.from("user_alerts").select("id,wallet_address,token_address,condition_type,target_value,channels,active,last_observed_value,last_triggered_at,created_at").eq("wallet_address", owner).order("created_at", { ascending: false });
   return error ? NextResponse.json({ error: error.message }, { status: 502 }) : NextResponse.json({ alerts: data ?? [] }, { headers: { "Cache-Control": "no-store" } });
 }
 
@@ -47,7 +41,7 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
   const destination = body.destination as AlertDestination;
   if (!validDestination(channels, destination)) return NextResponse.json({ error: "A valid browser-push subscription is required." }, { status: 400 });
   try {
-    const { data, error } = await supabase.from("wallet_alerts").insert({ wallet_address: owner, token_address: body.tokenAddress, condition_type: body.condition, target_value: Number(body.target), channels, destination_ciphertext: encryptAlertDestination(destination) }).select("id,wallet_address,token_address,condition_type,target_value,channels,active,last_observed_value,last_triggered_at,created_at").single();
+    const { data, error } = await supabase.from("user_alerts").insert({ wallet_address: owner, token_address: body.tokenAddress, condition_type: body.condition, target_value: Number(body.target), channels, destination_ciphertext: encryptAlertDestination(destination) }).select("id,wallet_address,token_address,condition_type,target_value,channels,active,last_observed_value,last_triggered_at,created_at").single();
     return error ? NextResponse.json({ error: error.message }, { status: 502 }) : NextResponse.json({ alert: data });
   } catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Alert encryption is not configured." }, { status: 503 }); }
 }
@@ -59,6 +53,6 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
   if (!supabase) return NextResponse.json({ error: "Wallet signature and alert storage configuration are required." }, { status: 401 });
   const id = request.nextUrl.searchParams.get("id");
   if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Invalid alert." }, { status: 400 });
-  const { error } = await supabase.from("wallet_alerts").delete().eq("id", id).eq("wallet_address", owner);
+  const { error } = await supabase.from("user_alerts").delete().eq("id", id).eq("wallet_address", owner);
   return error ? NextResponse.json({ error: error.message }, { status: 502 }) : NextResponse.json({ ok: true });
 }
