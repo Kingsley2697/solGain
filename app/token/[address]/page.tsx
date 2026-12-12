@@ -17,19 +17,21 @@ import { setActiveToken } from "@/lib/active-token";
 import { isNativeSolAddress } from "@/lib/token-identity";
 import { getTokenVerificationState } from "@/lib/token-verification";
 import { classifyTokenRisk } from "@/lib/token-risk";
+import { explainTokenRisk, fetchWalletIntelligence, type WalletIntelligenceData } from "@/lib/wallet-intelligence";
 import { getEstimatedPriceImpactPercent, getPriceImpactPercent } from "@/lib/jupiter-quote";
 import { cancelJupiterLimitOrder, createJupiterLimitOrder, getJupiterLimitOrders } from "@/lib/jupiter-limit-orders";
 import PriceChart from "./PriceChart";
 import { TokenSearchModal } from "./TokenSearchModal";
 import { PoolAudit } from "@/components/pool-audit";
 import { ShareAppButton } from "@/components/share-app-button";
+import { WalletIntelligence } from "@/components/wallet-intelligence";
 import { addExitOrder, exitOrdersChangedEvent, hasActiveExitLevels, readExitOrders, removeExitOrder, updateExitOrder, type ExitOrder, type ExitTarget, type ExitTargetId } from "@/lib/exit-orders";
 
 type TradeSide = "Buy" | "Sell";
 type ExecutionMode = "swap" | "limit";
 type TradingMode = "instant" | "strategy";
 type SimulationStatus = "checking" | "ready" | "unavailable" | "failed";
-const detailTabs = ["Overview", "Markets", "Activity", "Info"] as const;
+const detailTabs = ["Overview", "Markets", "Activity", "Wallets", "Info"] as const;
 type DetailTab = (typeof detailTabs)[number];
 type TokenRisk = {
   assetKind?: "native" | "spl-token";
@@ -44,6 +46,7 @@ type TokenRisk = {
   decimals?: number;
   holders: { address: string; amount: number; percentage: number }[];
   diagnostics?: { authority?: { code: string; message: string }; liquidity?: { code: string; message: string } };
+  risks?: { name?: string; level?: string; description?: string }[];
 };
 const short = (value: string) => value.slice(0, 5) + "…" + value.slice(-5);
 const money = (value: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 }).format(value);
@@ -557,10 +560,14 @@ function TradePanel({ token, risk, riskUnavailable, solUsd, poolTvl, onPoolTvlCh
   </section>;
 }
 
-function SafetyPanel({ token, risk, unavailable, unavailableReason, poolTvl }: { token: MarketToken; risk: TokenRisk | null; unavailable: boolean; unavailableReason: string; poolTvl: number | null }) {
+function SafetyPanel({ token, risk, unavailable, unavailableReason, poolTvl, intelligence }: { token: MarketToken; risk: TokenRisk | null; unavailable: boolean; unavailableReason: string; poolTvl: number | null; intelligence: WalletIntelligenceData | null }) {
   const verification = getTokenVerificationState(token, risk);
+  const alertExplanations = (intelligence?.alerts ?? []).map(({ title, detail, severity }) => ({ label: title, detail, severity }));
   if (isNativeSolAddress(token.address)) return <section className="safety-panel"><div className="panel-title"><strong>Asset safety</strong><span className="demo-chip">NATIVE ASSET</span></div><div className="safety-list"><div><span>Token verification</span><strong className="safe"><Check size={12} />{verification.label}</strong></div><div><span>Mint authority</span><strong className="safe"><Check size={12} />Not applicable</strong></div><div><span>Freeze authority</span><strong className="safe"><Check size={12} />Not applicable</strong></div><div><span>Liquidity lock</span><strong className="safe"><Check size={12} />Not applicable</strong></div></div><p className="risk-note">Native SOL is protocol-native, not an SPL token mint. Token authority and LP-lock checks do not apply.</p></section>;
-  if (!risk) return <section className="safety-panel"><div className="panel-title"><strong>Rug checker</strong><span className="demo-chip">{unavailable ? "UNAVAILABLE" : "SCANNING"}</span></div><div className="safety-list"><div><span>Token verification</span><strong className={verification.verified ? "safe" : "unknown"}>{verification.label}</strong></div></div><p className="risk-note">{unavailable ? unavailableReason || "Safety data could not be verified. Do not treat this token as screened." : "Checking mint, liquidity, and holder data…"}</p></section>;
+  if (!risk) {
+    const explanations = explainTokenRisk(null, "unknown", alertExplanations);
+    return <section className="safety-panel"><div className="panel-title"><strong>Rug checker</strong><span className="demo-chip">{unavailable ? "UNAVAILABLE" : "SCANNING"}</span></div><div className="safety-list"><div><span>Token verification</span><strong className={verification.verified ? "safe" : "unknown"}>{verification.label}</strong></div></div><div className="risk-explanations"><h3>Risk signals</h3>{explanations.map((item, index) => <article className={`risk-explanation risk-explanation-${item.severity}`} key={`${item.label}-${index}`}><ShieldAlert size={12} /><div><strong>{item.label}</strong><span>{item.detail}</span></div></article>)}</div><p className="risk-note">{unavailable ? unavailableReason || "Safety data could not be verified. Do not treat this token as screened." : "Checking mint, liquidity, and holder data…"}</p></section>;
+  }
   const percentage = (value: number | undefined) => value === undefined ? "Unknown" : `${value.toFixed(1)}%`;
   const lockStatus = liquidityStatus(risk);
   const checks = [["Liquidity locked", lockStatus, risk.liquidityLocked], ["Mint authority disabled", authorityStatus(risk.mintAuthorityDisabled, risk), risk.mintAuthorityDisabled], ["Freeze authority disabled", authorityStatus(risk.freezeAuthorityDisabled, risk), risk.freezeAuthorityDisabled], ["Top holder", percentage(risk.topHolderPct), risk.topHolderPct === undefined ? undefined : risk.topHolderPct < 10], ["Top 10 holders", percentage(risk.topTenPct), risk.topTenPct === undefined ? undefined : risk.topTenPct < 30]] as const;
@@ -569,7 +576,8 @@ function SafetyPanel({ token, risk, unavailable, unavailableReason, poolTvl }: {
   const scoreTone = classification.level === "high" ? "bad" : classification.level === "low" ? "good" : "medium";
   const sourceLabel = risk.scanStatus === "mint-only" ? "MINT DATA ONLY" : risk.scanStatus === "report-only" ? "RUGCHECK DATA ONLY" : "RUGCHECK SCAN";
   const sourceDetail = hasScore ? "RugCheck + Solana mint data" : risk.scanStatus === "mint-only" ? "Solana mint data; RugCheck unavailable" : risk.scanStatus === "report-only" ? "RugCheck data; Solana authority lookup unavailable" : "RugCheck did not provide a normalized score";
-  return <section className="safety-panel"><div className="panel-title"><strong>Rug checker</strong><span className="demo-chip">{sourceLabel}</span></div><div className="safety-score"><div className={"score-ring " + scoreTone}><strong>{hasScore ? risk.score : "—"}</strong><small>{hasScore ? "/100" : "N/A"}</small></div><div><strong>{classification.label}</strong><span>{sourceDetail}</span></div></div><div className="safety-list"><div><span>Token verification</span><strong className={verification.verified ? "safe" : "unknown"}>{verification.label}</strong></div>{checks.map(([label, value, good]) => <div key={label}><span>{label}</span><strong className={good ? "safe" : "unknown"}>{good ? <Check size={12} /> : <ShieldAlert size={12} />}{value}</strong></div>)}</div>{risk.diagnostics?.authority && <p className="risk-note">{risk.diagnostics.authority.message}</p>}{risk.diagnostics?.liquidity && <p className="risk-note">{risk.diagnostics.liquidity.message}</p>}{unavailable && <p className="risk-note">Refresh failed: {unavailableReason || "Safety data could not be refreshed."} Previously loaded data is shown.</p>}<p className="risk-note">This is a signal, not an audit or investment advice.</p></section>;
+  const explanations = explainTokenRisk({ ...risk, providerRisks: risk.risks }, classification.level, alertExplanations);
+  return <section className="safety-panel"><div className="panel-title"><strong>Rug checker</strong><span className="demo-chip">{sourceLabel}</span></div><div className="safety-score"><div className={"score-ring " + scoreTone}><strong>{hasScore ? risk.score : "—"}</strong><small>{hasScore ? "/100" : "N/A"}</small></div><div><strong>{classification.label}</strong><span>{sourceDetail}</span></div></div><div className="safety-list"><div><span>Token verification</span><strong className={verification.verified ? "safe" : "unknown"}>{verification.label}</strong></div>{checks.map(([label, value, good]) => <div key={label}><span>{label}</span><strong className={good ? "safe" : "unknown"}>{good ? <Check size={12} /> : <ShieldAlert size={12} />}{value}</strong></div>)}</div><div className="risk-explanations"><h3>Why this risk rating</h3>{explanations.map((item, index) => <article className={`risk-explanation risk-explanation-${item.severity}`} key={`${item.label}-${index}`}><ShieldAlert size={12} /><div><strong>{item.label}</strong><span>{item.detail}</span></div></article>)}</div>{risk.diagnostics?.authority && <p className="risk-note">{risk.diagnostics.authority.message}</p>}{risk.diagnostics?.liquidity && <p className="risk-note">{risk.diagnostics.liquidity.message}</p>}{unavailable && <p className="risk-note">Refresh failed: {unavailableReason || "Safety data could not be refreshed."} Previously loaded data is shown.</p>}<p className="risk-note">This is a signal, not an audit or investment advice.</p></section>;
 }
 
 function VerificationBanner({ token, risk, acknowledgementRequired, acknowledged, acknowledgementError, onAcknowledgementChange, onCopy, copyLabel }: {
@@ -666,6 +674,9 @@ export default function TokenPage() {
   const [loading, setLoading] = useState(true);
   const [riskUnavailable, setRiskUnavailable] = useState(false);
   const [riskUnavailableReason, setRiskUnavailableReason] = useState("");
+  const [walletIntelligence, setWalletIntelligence] = useState<WalletIntelligenceData | null>(null);
+  const [walletIntelligenceLoading, setWalletIntelligenceLoading] = useState(false);
+  const [walletIntelligenceError, setWalletIntelligenceError] = useState("");
   const [copyLabel, setCopyLabel] = useState("Copy address");
   const [riskAcknowledgement, setRiskAcknowledgement] = useState<{ address: string; acknowledged: boolean }>({ address: "", acknowledged: false });
   const [riskAcknowledgementError, setRiskAcknowledgementError] = useState("");
@@ -718,19 +729,32 @@ export default function TokenPage() {
     if (!tokenAddress) return;
     let active = true;
     const load = async () => {
-      try {
-        const response = await fetch("/api/rugcheck/" + encodeURIComponent(tokenAddress), { cache: "no-store" });
-        const payload = await response.json().catch(() => ({})) as Partial<TokenRisk> & { error?: string };
-        if (!response.ok) throw new Error(payload.error || `Safety scan failed (${response.status}).`);
-        if (active) { setRisk(payload as TokenRisk); setRiskUnavailable(false); setRiskUnavailableReason(""); }
-      } catch (error) {
-        if (active) {
-          setRiskUnavailable(true);
-          setRiskUnavailableReason(error instanceof Error ? error.message : "Safety data could not be retrieved.");
-        }
+      const results = await Promise.allSettled([
+        fetch("/api/rugcheck/" + encodeURIComponent(tokenAddress), { cache: "no-store", signal: AbortSignal.timeout(6_000) })
+          .then(async response => {
+            const payload = await response.json().catch(() => ({})) as Partial<TokenRisk> & { error?: string };
+            if (!response.ok) throw new Error(payload.error || `Safety scan failed (${response.status}).`);
+            return payload as TokenRisk;
+          }),
+        fetchWalletIntelligence(tokenAddress),
+      ]);
+      if (!active) return;
+      const [riskResult, intelligenceResult] = results;
+      if (riskResult.status === "fulfilled") {
+        setRisk(riskResult.value);
+        setRiskUnavailable(false);
+        setRiskUnavailableReason("");
+      } else {
+        setRiskUnavailable(true);
+        setRiskUnavailableReason(riskResult.reason instanceof Error ? riskResult.reason.message : "Safety data could not be retrieved.");
       }
+      if (intelligenceResult.status === "fulfilled") {
+        setWalletIntelligence(intelligenceResult.value);
+        setWalletIntelligenceError("");
+      } else setWalletIntelligenceError(intelligenceResult.reason instanceof Error ? intelligenceResult.reason.message : "Wallet intelligence could not be retrieved.");
     };
-    setRisk(null); setRiskUnavailable(false); setRiskUnavailableReason(""); void load();
+    setRisk(null); setRiskUnavailable(false); setRiskUnavailableReason(""); setWalletIntelligence(null); setWalletIntelligenceError(""); setWalletIntelligenceLoading(true);
+    void load().finally(() => { if (active) setWalletIntelligenceLoading(false); });
     const refresh = window.setInterval(() => void load(), 60_000);
     return () => { active = false; window.clearInterval(refresh); };
   }, [tokenAddress]);
@@ -770,7 +794,7 @@ export default function TokenPage() {
     <main className="token-page">
       <header className="token-topbar">
         <Link href="/" className="brand"><span className="brand-mark"><i /></span><span>SOL<span>GAIN</span></span></Link>
-        <nav><Link href="/pairs">Markets</Link><Link href="/portfolio">Portfolio</Link><Link href="/watchlist">Watchlist</Link></nav>
+        <nav><Link href="/pairs">Markets</Link><Link href="/portfolio">Portfolio</Link><Link href="/watchlist">Watchlist</Link><Link href="/wallets">Wallets</Link></nav>
         <div className="token-utilities">
           <button onClick={() => setSearchOpen(true)}><Search size={14} /> Search</button>
           <WatchlistButton address={token.address} />
@@ -806,6 +830,7 @@ export default function TokenPage() {
           </section>
           <VerificationBanner token={token} risk={risk} acknowledgementRequired={verificationAcknowledgementRequired} acknowledged={verificationAcknowledged} acknowledgementError={riskAcknowledgementError} onAcknowledgementChange={updateRiskAcknowledgement} onCopy={() => { void copy(); }} copyLabel={copyLabel} />
           <div id="markets"><span id="activity" /><PriceChart address={token.address} token={token} expandActivity={detailTab === "Activity"} exitOrders={exitOrders} /></div>
+          <div id="wallets"><WalletIntelligence mint={token.address} data={walletIntelligence} dataLoading={walletIntelligenceLoading} errorMessage={walletIntelligenceError} compact /></div>
         </div>
         <aside className="token-sidebar">
           <section className="trade-mode-picker">
@@ -818,7 +843,7 @@ export default function TokenPage() {
           <div hidden={tradingMode !== "instant"}><TradePanel key={token.address} token={token} risk={risk} riskUnavailable={riskUnavailable} solUsd={solUsd} poolTvl={poolTvl} onPoolTvlChange={setPoolTvl} verificationAcknowledgementRequired={verificationAcknowledgementRequired} verificationAcknowledged={verificationAcknowledged} onExitOrdersChange={handleExitOrdersChange} /></div>
           {tradingMode === "strategy" && <TriggerStrategy token={token} decimals={risk?.decimals} verificationAcknowledgementRequired={verificationAcknowledgementRequired} verificationAcknowledged={verificationAcknowledged} />}
           <TokenAlerts token={token} />
-          <div id="info"><SafetyPanel token={token} risk={risk} unavailable={riskUnavailable} unavailableReason={riskUnavailableReason} poolTvl={poolTvl} /></div>
+          <div id="info"><SafetyPanel token={token} risk={risk} unavailable={riskUnavailable} unavailableReason={riskUnavailableReason} poolTvl={poolTvl} intelligence={walletIntelligence} /></div>
           <div className="sidebar-link"><span>Trade at your own risk</span><a href={"https://birdeye.so/token/" + token.address + "?chain=solana"} target="_blank" rel="noreferrer">View on Birdeye <ArrowLeft size={12} /></a></div>
         </aside>
       </div>

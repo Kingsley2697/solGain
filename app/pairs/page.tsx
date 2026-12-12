@@ -323,7 +323,7 @@ export default function Home() {
   };
 
   return <main className="terminal-shell">
-    <header className="topbar"><Link href="/" className="brand" aria-label="solGain home"><span className="brand-mark"><i /></span><span>SOL<span>GAIN</span></span></Link><nav className="primary-nav" aria-label="Main navigation"><Link className="active" href="/pairs">Markets</Link><Link href="/portfolio">Portfolio</Link><Link href="/watchlist">Watchlist</Link></nav><div className="topbar-actions"><div className="network-status"><i /> SOLANA MAINNET</div><ShareAppButton className="share-app-button" /><InstallAppButton /><ThemeToggle /><WalletButton /></div></header>
+    <header className="topbar"><Link href="/" className="brand" aria-label="solGain home"><span className="brand-mark"><i /></span><span>SOL<span>GAIN</span></span></Link><nav className="primary-nav" aria-label="Main navigation"><Link className="active" href="/pairs">Markets</Link><Link href="/portfolio">Portfolio</Link><Link href="/watchlist">Watchlist</Link><Link href="/wallets">Wallets</Link></nav><div className="topbar-actions"><div className="network-status"><i /> SOLANA MAINNET</div><ShareAppButton className="share-app-button" /><InstallAppButton /><ThemeToggle /><WalletButton /></div></header>
     <section className="market-main">
       <div className="market-heading">
         <div>

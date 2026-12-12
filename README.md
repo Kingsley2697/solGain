@@ -63,6 +63,12 @@ When no Birdeye key is configured, market data and charts report as unavailable.
 
 Watchlists save to browser storage immediately and sync to Supabase in the background when configured. On first sync, the connected wallet signs a one-time, human-readable message; no transaction is created. The server verifies that signature, issues an HTTP-only session cookie bound to that wallet, and performs database requests with the server-only Supabase secret key. Run [the wallet watchlist migration](supabase/migrations/20261118000000_create_wallet_watchlists.sql) in the Supabase SQL Editor. This makes each watchlist follow its wallet across devices without Supabase anonymous sign-ins.
 
+## Wallet intelligence
+
+`/wallets` links to token-specific activity; each token page has a **Wallets** tab for recent token transfers, early-buyer timing, possible same-slot/shared-funding relationships, and buy/sell amount filters. Wallet watch toggles are stored locally in the browser. Token-specific reads use the Helius enhanced transaction API when configured, then the existing Helius/Alchemy/configured/public RPC sequence. Results are cached briefly and partial failures leave the rest of the terminal usable.
+
+The global `/wallets` view does not fabricate a profitable-wallet leaderboard. Recent transfer activity is limited to the provider's indexed sample and does not establish wallet profitability, creator identity, or coordinated ownership. Liquidity and concentration trends require persistent history and are not represented as alerts here.
+
 ## Production checks
 
 ```bash
