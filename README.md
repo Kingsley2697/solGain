@@ -24,7 +24,6 @@ ALCHEMY_API_KEY=
 NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
-SUPABASE_SECRET_KEY=
 WALLET_AUTH_SECRET=
 JUPITER_API_KEY=
 COINGECKO_PRO_API_KEY=
@@ -32,7 +31,7 @@ COINGECKO_DEMO_API_KEY=
 NEXT_PUBLIC_SITE_URL=
 ```
 
-Only the Supabase URL is browser-visible. `SUPABASE_SERVICE_ROLE_KEY` (or its legacy alias `SUPABASE_SECRET_KEY`), `WALLET_AUTH_SECRET`, Birdeye, Helius, Alchemy, Jupiter, and CoinGecko keys stay server-only behind same-origin, rate-limited API routes. Never place a server secret in any `NEXT_PUBLIC_` value. Server-side Solana RPC requests try Helius, then Alchemy, then configured and public endpoints. `COINGECKO_PRO_API_KEY` is preferred and `COINGECKO_DEMO_API_KEY` is optional. The live news feed uses CoinGecko Analyst news when available and falls back to CoinDesk RSS if CoinGecko is unconfigured or unavailable; the UI identifies the active provider. Configure `COINGECKO_PRO_API_KEY` in the production host's server environment to prioritize CoinGecko headlines. Generate `WALLET_AUTH_SECRET` with `openssl rand -base64 48`. Copy `.env.example` to `.env.local` and populate the values for a new environment.
+Only the Supabase URL is browser-visible. `SUPABASE_SERVICE_ROLE_KEY`, `WALLET_AUTH_SECRET`, Birdeye, Helius, Alchemy, Jupiter, and CoinGecko keys stay server-only behind same-origin, rate-limited API routes. Never place a server secret in any `NEXT_PUBLIC_` value. Server-side Solana RPC requests try Helius, then Alchemy, then configured and public endpoints. `COINGECKO_PRO_API_KEY` is preferred and `COINGECKO_DEMO_API_KEY` is optional. The live news feed uses CoinGecko Analyst news when available and falls back to CoinDesk RSS if CoinGecko is unconfigured or unavailable; the UI identifies the active provider. Configure `COINGECKO_PRO_API_KEY` in the production host's server environment to prioritize CoinGecko headlines. Generate `WALLET_AUTH_SECRET` with `openssl rand -base64 48`. Copy `.env.example` to `.env.local` and populate the values for a new environment.
 
 ## Execution-Quality & Slippage Cost Analyzer
 

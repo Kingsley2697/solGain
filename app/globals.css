@@ -299,7 +299,7 @@ a { color: inherit; text-decoration: none; }
   .page-footer { display: none; }
   .mobile-dock { height: calc(62px + env(safe-area-inset-bottom)); position: fixed; bottom: 0; left: 0; right: 0; display: flex; z-index: 5; justify-content: space-around; align-items: center; border-top: 1px solid #29282f; background: rgba(19, 23, 34, .96); backdrop-filter: blur(14px); padding-bottom: env(safe-area-inset-bottom); }
   .mobile-dock > a, .mobile-wallet-nav { min-width: 0; flex: 1 1 0; }
-  .mobile-dock > a, .mobile-wallet-nav > button { display: grid; width: 100%; justify-items: center; gap: 4px; color: var(--muted); font-size: 9px; }
+  .mobile-dock > a, .mobile-wallet-nav > button { height: 100%; display: grid; width: 100%; align-content: center; justify-items: center; gap: 4px; color: var(--muted); font-size: 9px; }
   .mobile-dock > a.dock-active, .mobile-wallet-nav > button.dock-active { color: #D1D4DC; }
 }
 
@@ -1337,8 +1337,9 @@ input[type="radio"] {
   color: var(--accent);
 }
 
-.mobile-wallet-nav { position: relative; align-self: stretch; display: grid; place-items: center; }
+.mobile-wallet-nav { position: relative; align-self: stretch; display: grid; min-width: 0; }
 .mobile-wallet-nav > button { padding: 0; border: 0; background: transparent; font: inherit; cursor: pointer; }
+.mobile-wallet-nav > button:hover, .mobile-wallet-nav > button.dock-active { color: var(--foreground); }
 .mobile-wallet-nav > button.dock-active svg { color: var(--accent); }
 .mobile-wallet-menu { position: absolute; right: 7px; bottom: calc(100% + 9px); z-index: 8; width: 172px; display: grid; gap: 3px; padding: 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); box-shadow: 0 12px 32px rgba(0, 0, 0, .32); }
 .mobile-wallet-menu a { display: flex; align-items: center; gap: 9px; padding: 9px; border-radius: 6px; color: var(--muted); font-size: 11px; }

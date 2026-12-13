@@ -1,7 +1,6 @@
 import { PublicKey } from "@solana/web3.js";
 import { NextRequest, NextResponse } from "next/server";
 import { alertConditions, type AlertChannels, type AlertCondition, type AlertDestination } from "@/lib/alerts";
-import { encryptAlertDestination } from "@/lib/alert-crypto";
 import { exceedsContentLength, isRateLimited, isSameOrigin } from "@/lib/api-security";
 import { createSupabaseServiceClient } from "@/lib/supabase-server";
 import { readWalletSession, SESSION_COOKIE } from "@/lib/wallet-auth";
@@ -19,13 +18,50 @@ function validDestination(channels: AlertChannels, destination: AlertDestination
 }
 
 type RouteContext = { params: Promise<{ owner: string }> };
+type ThresholdHistoryEntry = { observed_value?: unknown; observed_at?: unknown; fired?: unknown };
+type HostedAlert = { id: string; owner_wallet: string; mint_address: string; alert_type: AlertCondition; threshold_value: number; is_active: boolean; channel: string; push_subscription: unknown; threshold_history: unknown; created_at: string };
+
+function historyEntries(value: unknown): ThresholdHistoryEntry[] {
+  return Array.isArray(value) ? value.filter((entry): entry is ThresholdHistoryEntry => Boolean(entry) && typeof entry === "object") : [];
+}
+
+function latestNumber(history: ThresholdHistoryEntry[]) {
+  for (const entry of [...history].reverse()) {
+    const value = Number(entry.observed_value);
+    if (Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
+function latestTriggeredAt(history: ThresholdHistoryEntry[]) {
+  for (const entry of [...history].reverse()) {
+    if (entry.fired === true && typeof entry.observed_at === "string") return entry.observed_at;
+  }
+  return null;
+}
+
+function toWalletAlert(alert: HostedAlert) {
+  const history = historyEntries(alert.threshold_history);
+  return {
+    id: alert.id,
+    wallet_address: alert.owner_wallet,
+    token_address: alert.mint_address,
+    condition_type: alert.alert_type,
+    target_value: Number(alert.threshold_value),
+    channels: { push: alert.channel === "push" } as AlertChannels,
+    active: alert.is_active,
+    last_observed_value: latestNumber(history),
+    last_triggered_at: latestTriggeredAt(history),
+    created_at: alert.created_at,
+  };
+}
 
 export async function GET(request: NextRequest, { params }: RouteContext) {
   const { owner } = await params;
   const supabase = authorize(request, owner);
   if (!supabase) return NextResponse.json({ error: "Wallet signature and alert storage configuration are required." }, { status: 401 });
-  const { data, error } = await supabase.from("user_alerts").select("id,wallet_address,token_address,condition_type,target_value,channels,active,last_observed_value,last_triggered_at,created_at").eq("wallet_address", owner).order("created_at", { ascending: false });
-  return error ? NextResponse.json({ error: error.message }, { status: 502 }) : NextResponse.json({ alerts: data ?? [] }, { headers: { "Cache-Control": "no-store" } });
+  const { data, error } = await supabase.from("user_alerts").select("id,owner_wallet,mint_address,alert_type,threshold_value,is_active,channel,push_subscription,threshold_history,created_at").eq("owner_wallet", owner).order("created_at", { ascending: false });
+  return error ? NextResponse.json({ error: error.message }, { status: 502 }) : NextResponse.json({ alerts: (data ?? []).map(toWalletAlert) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function PUT(request: NextRequest, { params }: RouteContext) {
@@ -40,10 +76,10 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
   const channels = body.channels as AlertChannels;
   const destination = body.destination as AlertDestination;
   if (!validDestination(channels, destination)) return NextResponse.json({ error: "A valid browser-push subscription is required." }, { status: 400 });
-  try {
-    const { data, error } = await supabase.from("user_alerts").insert({ wallet_address: owner, token_address: body.tokenAddress, condition_type: body.condition, target_value: Number(body.target), channels, destination_ciphertext: encryptAlertDestination(destination) }).select("id,wallet_address,token_address,condition_type,target_value,channels,active,last_observed_value,last_triggered_at,created_at").single();
-    return error ? NextResponse.json({ error: error.message }, { status: 502 }) : NextResponse.json({ alert: data });
-  } catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : "Alert encryption is not configured." }, { status: 503 }); }
+  const { data, error } = await supabase.from("user_alerts")
+    .insert({ owner_wallet: owner, mint_address: body.tokenAddress, alert_type: body.condition, threshold_value: Number(body.target), is_active: true, channel: "push", push_subscription: destination.pushSubscription, threshold_history: [] })
+    .select("id,owner_wallet,mint_address,alert_type,threshold_value,is_active,channel,push_subscription,threshold_history,created_at").single<HostedAlert>();
+  return error ? NextResponse.json({ error: error.message }, { status: 502 }) : NextResponse.json({ alert: data ? toWalletAlert(data) : null });
 }
 
 export async function DELETE(request: NextRequest, { params }: RouteContext) {
@@ -53,6 +89,6 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
   if (!supabase) return NextResponse.json({ error: "Wallet signature and alert storage configuration are required." }, { status: 401 });
   const id = request.nextUrl.searchParams.get("id");
   if (!id || !/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Invalid alert." }, { status: 400 });
-  const { error } = await supabase.from("user_alerts").delete().eq("id", id).eq("wallet_address", owner);
+  const { error } = await supabase.from("user_alerts").delete().eq("id", id).eq("owner_wallet", owner);
   return error ? NextResponse.json({ error: error.message }, { status: 502 }) : NextResponse.json({ ok: true });
 }

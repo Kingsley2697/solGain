@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Bookmark, ChartNoAxesCombined, History, LayoutGrid, Network, Wallet } from "lucide-react";
+import { Bookmark, BriefcaseBusiness, ChartNoAxesCombined, History, LayoutGrid, Network, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 import { activeTokenChanged, getActiveToken } from "@/lib/active-token";
 import { SOL_MINT } from "@/lib/jupiter";
@@ -19,14 +19,14 @@ export function MobileDock({ active, activeToken }: { active: MobileSection; act
     window.addEventListener(activeTokenChanged, update);
     return () => window.removeEventListener(activeTokenChanged, update);
   }, []);
-  const walletActive = active === "portfolio" || active === "history" || active === "wallets";
+  const walletActive = active === "history" || active === "wallets";
   return <nav className="mobile-dock" aria-label="Mobile navigation">
     <Link href="/pairs" className={active === "markets" ? "dock-active" : ""}><LayoutGrid size={17} /><span>Markets</span></Link>
     <Link href={`/token/${chartToken}`} className={active === "chart" ? "dock-active" : ""}><ChartNoAxesCombined size={17} /><span>Chart</span></Link>
+    <Link href="/portfolio" className={active === "portfolio" ? "dock-active" : ""}><BriefcaseBusiness size={17} /><span>Portfolio</span></Link>
     <Link href="/watchlist" className={active === "watchlist" ? "dock-active" : ""}><Bookmark size={17} /><span>Watchlist</span></Link>
     <div className="mobile-wallet-nav">
       {walletMenuOpen && <div id="mobile-wallet-menu" className="mobile-wallet-menu" aria-label="Wallet navigation">
-        <Link href="/portfolio" className={active === "portfolio" ? "dock-active" : ""} onClick={() => setWalletMenuOpen(false)}><Wallet size={16} /><span>Portfolio</span></Link>
         <Link href="/history" className={active === "history" ? "dock-active" : ""} onClick={() => setWalletMenuOpen(false)}><History size={16} /><span>Activity</span></Link>
         <Link href={`/wallets?mint=${encodeURIComponent(chartToken)}`} className={active === "wallets" ? "dock-active" : ""} onClick={() => setWalletMenuOpen(false)}><Network size={16} /><span>Token activity</span></Link>
       </div>}

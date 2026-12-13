@@ -32,9 +32,9 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
   const access = authorizedClient(request, owner);
   if ("error" in access) return access.error;
   const { data, error } = await access.supabase.from("watched_wallets")
-    .select("watched_wallet").eq("owner_wallet", owner).order("created_at", { ascending: true });
+    .select("target_wallet").eq("owner_wallet", owner).order("created_at", { ascending: true });
   if (error) return NextResponse.json({ error: error.message }, { status: 502 });
-  return NextResponse.json({ wallets: (data ?? []).map(row => row.watched_wallet) }, { headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json({ wallets: (data ?? []).map(row => row.target_wallet) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function PUT(request: NextRequest, { params }: RouteContext) {
@@ -46,8 +46,15 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
   if ("error" in access) return access.error;
   const address = watchedAddress(await request.json().catch(() => null));
   if (!address) return NextResponse.json({ error: "Invalid watched wallet address." }, { status: 400 });
+  // The hosted table uses an `id` primary key and does not require a composite
+  // unique index for owner/target pairs. Check first so repeated UI actions do
+  // not create duplicates.
+  const { data: existing, error: existingError } = await access.supabase.from("watched_wallets")
+    .select("id").eq("owner_wallet", owner).eq("target_wallet", address).maybeSingle();
+  if (existingError) return NextResponse.json({ error: existingError.message }, { status: 502 });
+  if (existing) return NextResponse.json({ ok: true });
   const { error } = await access.supabase.from("watched_wallets")
-    .upsert({ owner_wallet: owner, watched_wallet: address }, { onConflict: "owner_wallet,watched_wallet", ignoreDuplicates: true });
+    .insert({ owner_wallet: owner, target_wallet: address });
   return error ? NextResponse.json({ error: error.message }, { status: 502 }) : NextResponse.json({ ok: true });
 }
 
@@ -59,6 +66,6 @@ export async function DELETE(request: NextRequest, { params }: RouteContext) {
   if ("error" in access) return access.error;
   const address = watchedAddress(await request.json().catch(() => null));
   if (!address) return NextResponse.json({ error: "Invalid watched wallet address." }, { status: 400 });
-  const { error } = await access.supabase.from("watched_wallets").delete().eq("owner_wallet", owner).eq("watched_wallet", address);
+  const { error } = await access.supabase.from("watched_wallets").delete().eq("owner_wallet", owner).eq("target_wallet", address);
   return error ? NextResponse.json({ error: error.message }, { status: 502 }) : NextResponse.json({ ok: true });
 }

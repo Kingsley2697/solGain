@@ -14,6 +14,7 @@ type RugCheckReport = {
 };
 type CheckDiagnostic = { code: "rpc_rate_limited" | "rpc_unavailable" | "provider_rate_limited" | "provider_unavailable"; message: string };
 type RiskSnapshot = Record<string, unknown>;
+type StoredRiskSnapshot = { explanations_json?: unknown; updated_at?: string | null };
 const snapshotTtlMs = 5 * 60_000;
 
 class InvalidMintAccountError extends Error {}
@@ -69,6 +70,30 @@ function validSnapshot(value: unknown): value is RiskSnapshot {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function cachedSnapshot(value: unknown): RiskSnapshot | null {
+  if (!validSnapshot(value)) return null;
+  const snapshot = value.snapshot;
+  return validSnapshot(snapshot) ? snapshot : null;
+}
+
+function riskLevel(score: number | null) {
+  if (score === null) return "unknown";
+  if (score >= 80) return "critical";
+  if (score >= 60) return "high";
+  if (score >= 30) return "moderate";
+  return "low";
+}
+
+function developerStatus(mintAuthority: unknown, freezeAuthority: unknown) {
+  const mintDisabled = mintAuthority === null;
+  const freezeDisabled = freezeAuthority === null;
+  if (mintDisabled && freezeDisabled) return "mint-and-freeze-disabled";
+  if (mintDisabled) return "mint-disabled";
+  if (freezeDisabled) return "freeze-disabled";
+  if (typeof mintAuthority === "string" || typeof freezeAuthority === "string") return "authority-enabled";
+  return "unknown";
+}
+
 export async function GET(request: Request, { params }: { params: Promise<{ address: string }> }) {
   const { address } = await params;
   try {
@@ -83,10 +108,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ addr
     const supabase = createSupabaseServiceClient();
     let staleSnapshot: RiskSnapshot | null = null;
     if (supabase) {
-      const { data } = await supabase.from("token_risk_snapshots").select("snapshot,observed_at").eq("token_address", mint.toBase58()).maybeSingle();
-      if (validSnapshot(data?.snapshot)) {
-        staleSnapshot = data.snapshot;
-        const observedAt = new Date(data.observed_at).getTime();
+      const { data } = await supabase.from("token_risk_snapshots")
+        .select("explanations_json,updated_at").eq("mint_address", mint.toBase58()).maybeSingle<StoredRiskSnapshot>();
+      const cached = cachedSnapshot(data?.explanations_json);
+      if (cached) {
+        staleSnapshot = cached;
+        const observedAt = new Date(data?.updated_at ?? "").getTime();
         if (Number.isFinite(observedAt) && Date.now() - observedAt < snapshotTtlMs) {
           return NextResponse.json(staleSnapshot, { headers: { "Cache-Control": "private, max-age=60", "X-Risk-Snapshot": "fresh" } });
         }
@@ -131,6 +158,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ addr
     const lockedPct = securedLiquidity.length ? Math.max(...securedLiquidity) : undefined;
     const reportedScore = report?.score_normalized ?? report?.score_normalised;
     const score = typeof reportedScore === "number" && Number.isFinite(reportedScore) ? Math.max(0, Math.min(100, Math.round(reportedScore))) : null;
+    const bundleDetected = (report?.risks ?? []).some(risk => /bundle/i.test(`${risk.name ?? ""} ${risk.description ?? ""}`));
     const snapshot = {
       assetKind: "spl-token", scanStatus: parsed && report ? "complete" : parsed ? "mint-only" : "report-only",
       score,
@@ -149,7 +177,20 @@ export async function GET(request: Request, { params }: { params: Promise<{ addr
       },
     };
     if (supabase) {
-      const { error } = await supabase.from("token_risk_snapshots").upsert({ token_address: mint.toBase58(), snapshot, observed_at: new Date().toISOString() });
+      // Await this write before completing the request so the next scan can
+      // consistently use the persisted snapshot instead of racing a detached
+      // promise.
+      const { error } = await supabase.from("token_risk_snapshots").upsert({
+        mint_address: mint.toBase58(),
+        risk_score: score,
+        risk_level: riskLevel(score),
+        top10_pct: topTenPct ?? null,
+        liquidity_locked_pct: lockedPct ?? null,
+        dev_status: developerStatus(mintAuthority, freezeAuthority),
+        bundle_detected: bundleDetected,
+        explanations_json: { snapshot },
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "mint_address" });
       if (error) console.error("Could not cache token risk snapshot.", error.message);
     }
     return NextResponse.json(snapshot, { headers: { "Cache-Control": "private, max-age=60" } });
