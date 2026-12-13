@@ -19,7 +19,6 @@ export function MobileDock({ active, activeToken }: { active: MobileSection; act
     window.addEventListener(activeTokenChanged, update);
     return () => window.removeEventListener(activeTokenChanged, update);
   }, []);
-  const walletActive = active === "history" || active === "wallets";
   return <nav className="mobile-dock" aria-label="Mobile navigation">
     <Link href="/pairs" className={active === "markets" ? "dock-active" : ""}><LayoutGrid size={17} /><span>Markets</span></Link>
     <Link href={`/token/${chartToken}`} className={active === "chart" ? "dock-active" : ""}><ChartNoAxesCombined size={17} /><span>Chart</span></Link>
@@ -30,7 +29,7 @@ export function MobileDock({ active, activeToken }: { active: MobileSection; act
         <Link href="/history" className={active === "history" ? "dock-active" : ""} onClick={() => setWalletMenuOpen(false)}><History size={16} /><span>Activity</span></Link>
         <Link href={`/wallets?mint=${encodeURIComponent(chartToken)}`} className={active === "wallets" ? "dock-active" : ""} onClick={() => setWalletMenuOpen(false)}><Network size={16} /><span>Token activity</span></Link>
       </div>}
-      <button type="button" className={walletActive ? "dock-active" : ""} onClick={() => setWalletMenuOpen(open => !open)} aria-expanded={walletMenuOpen} aria-controls="mobile-wallet-menu">
+      <button type="button" onClick={() => setWalletMenuOpen(open => !open)} aria-expanded={walletMenuOpen} aria-controls="mobile-wallet-menu">
         <Wallet size={17} /><span>Wallet</span>
       </button>
     </div>
