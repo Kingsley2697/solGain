@@ -1420,11 +1420,11 @@ body { background: var(--background); }
 .primary-nav a.active::after, .tab-list button.selected::after { background: var(--accent); }
 .primary-nav a.active { color: var(--foreground); }
 .wallet-button {
-  border-color: var(--accent);
-  color: #FFFFFF;
-  background: var(--accent);
+  border-color: var(--border);
+  color: var(--foreground);
+  background: var(--surface);
 }
-.wallet-button:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+.wallet-button:hover { border-color: var(--border); background: var(--surface-hover); }
 .install-app-button { border-color: var(--border); color: var(--foreground); background: var(--surface); }
 .install-app-button:hover { border-color: var(--border); background: var(--surface-hover); }
 .eyebrow { color: var(--muted-strong); font-weight: 800; letter-spacing: 1.5px; }
